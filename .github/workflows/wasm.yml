@@ -1,6 +1,6 @@
 name: wasm engine
 
-# Rebuilds tinybrowser.wasm from the vendored Rust engine source and opens (or
+# Rebuilds runtime.wasm from the vendored Rust engine source and opens (or
 # updates) a pull request when the rebuilt component differs from the committed
 # artifact.
 #
@@ -30,13 +30,13 @@ on:
     branches: [master]
     paths:
       - "runtime/**"
-      - "tinybrowser.wasm"
+      - "runtime.wasm"
       - "bindings/browser.wit"
       - ".github/workflows/wasm.yml"
   pull_request:
     paths:
       - "runtime/**"
-      - "tinybrowser.wasm"
+      - "runtime.wasm"
       - "bindings/browser.wit"
       - ".github/workflows/wasm.yml"
 
@@ -49,7 +49,7 @@ concurrency:
 
 jobs:
   build:
-    name: rebuild tinybrowser.wasm
+    name: rebuild runtime.wasm
     runs-on: ubuntu-latest
     timeout-minutes: 180
     permissions:
@@ -77,24 +77,24 @@ jobs:
         working-directory: runtime
         run: |
           cargo build --release --locked -p tinybrowser-wasm --target wasm32-wasip2
-          cp target/wasm32-wasip2/release/tinybrowser_wasm.wasm "$RUNNER_TEMP/tinybrowser.wasm"
-          ls -l "$RUNNER_TEMP/tinybrowser.wasm"
+          cp target/wasm32-wasip2/release/tinybrowser_wasm.wasm "$RUNNER_TEMP/runtime.wasm"
+          ls -l "$RUNNER_TEMP/runtime.wasm"
 
       - name: Compare with the embedded artifact
         id: compare
         run: |
-          committed=$(sha256sum tinybrowser.wasm | cut -d' ' -f1)
-          rebuilt=$(sha256sum "$RUNNER_TEMP/tinybrowser.wasm" | cut -d' ' -f1)
+          committed=$(sha256sum runtime.wasm | cut -d' ' -f1)
+          rebuilt=$(sha256sum "$RUNNER_TEMP/runtime.wasm" | cut -d' ' -f1)
           echo "committed=$committed" >> "$GITHUB_OUTPUT"
           echo "rebuilt=$rebuilt" >> "$GITHUB_OUTPUT"
-          ls -l tinybrowser.wasm "$RUNNER_TEMP/tinybrowser.wasm"
+          ls -l runtime.wasm "$RUNNER_TEMP/runtime.wasm"
           if [ "$committed" = "$rebuilt" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "tinybrowser.wasm matches the rebuilt component ($committed)." >> "$GITHUB_STEP_SUMMARY"
+            echo "runtime.wasm matches the rebuilt component ($committed)." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
             {
-              echo "### Rebuilt tinybrowser.wasm differs from the committed artifact"
+              echo "### Rebuilt runtime.wasm differs from the committed artifact"
               echo
               echo "| | SHA-256 |"
               echo "| --- | --- |"
@@ -107,7 +107,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tinybrowser-wasm
-          path: ${{ runner.temp }}/tinybrowser.wasm
+          path: ${{ runner.temp }}/runtime.wasm
           retention-days: 14
 
       - name: Stage rebuilt component
@@ -118,7 +118,7 @@ jobs:
           (github.event_name == 'schedule' ||
            github.event_name == 'workflow_dispatch' ||
            (github.event_name == 'push' && github.ref == 'refs/heads/master'))
-        run: cp "$RUNNER_TEMP/tinybrowser.wasm" tinybrowser.wasm
+        run: cp "$RUNNER_TEMP/runtime.wasm" runtime.wasm
 
       - name: Open or update pull request
         if: >-
@@ -132,11 +132,11 @@ jobs:
           branch: automation/update-tinybrowser-wasm
           delete-branch: true
           add-paths: |
-            tinybrowser.wasm
-          commit-message: "chore(wasm): update embedded tinybrowser.wasm"
-          title: "chore(wasm): update embedded tinybrowser.wasm"
+            runtime.wasm
+          commit-message: "chore(wasm): update embedded runtime.wasm"
+          title: "chore(wasm): update embedded runtime.wasm"
           body: |
-            Rebuilt `tinybrowser.wasm` from the vendored engine source in
+            Rebuilt `runtime.wasm` from the vendored engine source in
             `runtime` with the pinned toolchain
             (`nightly-2026-11-06`, target `wasm32-wasip2`).
 

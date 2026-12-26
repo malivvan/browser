@@ -1,7 +1,7 @@
 // decode-names maps wasm core function indices in a wazero trap backtrace to
 // the names in the module's name section. Usage:
 //
-//	go run ./scripts/decode-names tinybrowser.wasm 29541 21019 1616 ...
+//	go run ./scripts/decode-names runtime.wasm 29541 21019 1616 ...
 package main
 
 import (

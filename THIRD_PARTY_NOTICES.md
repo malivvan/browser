@@ -5,7 +5,7 @@ and vendors third-party work, listed here. Nothing in this list restricts the
 MIT licensing of this repository's own files, but the terms below travel with
 the files and binaries named.
 
-## 1. TinyBrowser engine (embedded as `tinybrowser.wasm`)
+## 1. TinyBrowser engine (embedded as `runtime.wasm`)
 
 | Item | Value |
 | --- | --- |
@@ -14,7 +14,7 @@ the files and binaries named.
 | License | MIT — Copyright (c) 2026 Erick Christian |
 | License text | [`runtime/LICENSE`](runtime/LICENSE) |
 | Component interface | WIT `tinybrowser:browser@0.9.0` (`bindings/browser.wit`) |
-| Shipped artifact | `tinybrowser.wasm`, 15,529,159 bytes |
+| Shipped artifact | `runtime.wasm`, 15,529,159 bytes |
 
 The engine source is vendored in [`runtime/`](runtime/)
 and the compiled WASI Preview 2 component is embedded in the Go package with
@@ -40,7 +40,7 @@ published by `Lakeshore-Labs/tinybrowser-go`).
 The generated component bindings (`bindings/bindings.go`) and the driver API in
 the root package follow that project's binding layout and entry points.
 
-## 3. Third-party code compiled into `tinybrowser.wasm`
+## 3. Third-party code compiled into `runtime.wasm`
 
 The engine links crates whose terms are stickier than MIT. The definitive list
 with crate names is upstream's

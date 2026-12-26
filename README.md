@@ -44,13 +44,13 @@ flowchart LR
     mgr --> ses
     ses --> host[host callbacks<br/>HTTP fetch, prompts, storage, netlog]
     ses --> wazy[wazy runtime]
-    wazy --> wasm[tinybrowser.wasm<br/>WASI Preview 2 component]
+    wazy --> wasm[runtime.wasm<br/>WASI Preview 2 component]
     wasm --> engine[TinyBrowser 0.0.17<br/>HTML · CSS · layout · JS]
     host --> client[malivvan/client transport<br/>TLS profile · UA · client hints]
 ```
 
 `bindings/` is the WIT contract (`browser.wit`) and the generated wazy
-bindings. `tinybrowser.wasm` is the embedded engine artifact. The Go package
+bindings. `runtime.wasm` is the embedded engine artifact. The Go package
 implements the host side: transport, cookies, snapshots, extraction, captcha
 and automation.
 
@@ -258,7 +258,7 @@ opt-in and skip unless their env knob is set:
 | Workflow | What it does |
 | --- | --- |
 | [`ci.yml`](.github/workflows/ci.yml) | `gofmt` check, `go mod tidy` check, `go vet`, full test matrix (Linux `-race`, macOS, Windows) with `EIDOS_FULL_TESTS=1`, and the coverage job that uploads to Codecov. |
-| [`wasm.yml`](.github/workflows/wasm.yml) | Rebuilds `tinybrowser.wasm` from the vendored Rust engine on a schedule, on manual dispatch and on engine-path changes; opens or updates a pull request when the rebuilt artifact differs from the committed one. |
+| [`wasm.yml`](.github/workflows/wasm.yml) | Rebuilds `runtime.wasm` from the vendored Rust engine on a schedule, on manual dispatch and on engine-path changes; opens or updates a pull request when the rebuilt artifact differs from the committed one. |
 
 ### Rebuilding the engine
 
@@ -270,7 +270,7 @@ cd runtime
 rustup toolchain install --profile minimal --component rust-src
 rustup target add wasm32-wasip2
 cargo build --release --locked -p tinybrowser-wasm --target wasm32-wasip2
-cp target/wasm32-wasip2/release/tinybrowser_wasm.wasm ../../tinybrowser.wasm
+cp target/wasm32-wasip2/release/tinybrowser_wasm.wasm ../../runtime.wasm
 ```
 
 `wasm.yml` runs the same build in CI, compares SHA-256 with the committed
@@ -293,7 +293,7 @@ differs. See the workflow header for the repository settings it needs.
 ├── internal/retry/          transient-failure rules and capped backoff
 ├── internal/tokenest/       deterministic token estimate
 ├── testdata/                offline HTML fixtures for the tests
-├── tinybrowser.wasm         embedded WASI Preview 2 component (engine 0.0.17)
+├── runtime.wasm         embedded WASI Preview 2 component (engine 0.0.17)
 ├── runtime/                 vendored Rust engine source (upstream v0.0.17)
 ├── scripts/decode-names/    wasm name-section decoder for attributing traps
 ├── .github/workflows/       CI, coverage and wasm automation

@@ -1,4 +1,4 @@
-# Embedded browser engine (`tinybrowser.wasm`)
+# Embedded browser engine (`runtime.wasm`)
 
 This module is not just Go glue: it embeds a 15 MB WebAssembly **component** built
 from the Rust TinyBrowser engine. This file records where that component comes
@@ -8,7 +8,7 @@ from, how to rebuild it, and what it takes on this machine.
 
 | Field | Value |
 | --- | --- |
-| File | `tinybrowser.wasm` |
+| File | `runtime.wasm` |
 | Size | 15,529,159 bytes (the file shipped in this repository) |
 | SHA-256 | `10d680378f1362930e68f6ed7d28143cb58228c069f66fc2950bb7e69ab3d906` (rebuilt blob in this repo; upstream prebuilt blob was `d7933496527a208362998cf0222b597fb1fe1d12a133e3661fa73e7a4cc46975`) |
 | Kind | WASI Preview 2 component (`wasm32-wasip2` cdylib) |
@@ -54,7 +54,7 @@ Engine source is vendored under `runtime/`; read
 `runtime/VENDORING.md` for what is present and how to
 materialize the rest (`sh runtime/get-source.sh`).
 
-## How `tinybrowser.wasm` is built
+## How `runtime.wasm` is built
 
 Quoted from `tinybrowser-dev/tinybrowser@v0.0.17`, `.github/workflows/release.yml`,
 job `wasm32-wasip2`:
@@ -77,8 +77,8 @@ job `wasm32-wasip2`:
           size=$(stat -c %s "$component")
 ```
 
-The artifact the Go package calls `tinybrowser.wasm` is that build output
-renamed in the packaging step:
+The artifact the Go package calls `runtime.wasm` is that build output
+renamed in the packaging step (upstream publishes it as `tinybrowser.wasm`):
 
 ```yaml
           cp target/wasm32-wasip2/release/tinybrowser_wasm.wasm "dist/$name/tinybrowser.wasm"
@@ -186,7 +186,7 @@ sha256sum /tmp/tinybrowser-rebuild.wasm
 
 ## How this module embeds it
 
-- `engine.go`: `//go:embed tinybrowser.wasm` into `var wasm []byte`, plus
+- `engine.go`: `//go:embed runtime.wasm` into `var wasm []byte`, plus
   one process-wide wazy compilation cache — a file-backed cache under the user
   cache directory (`os.UserCacheDir()` + `malivvan-browser/wazy`, via
   `wazy.NewCompilationCacheWithDir`) with an in-memory `wazy.NewCompilationCache()`
@@ -202,7 +202,7 @@ sha256sum /tmp/tinybrowser-rebuild.wasm
   `internal_test.go` asserts the engine's
   `tinybrowser/0.0.17` User-Agent.
 
-Replacing the artifact means replacing `tinybrowser.wasm` with a new
+Replacing the artifact means replacing `runtime.wasm` with a new
 component built from an engine release whose `browser.wit` still matches
 `bindings/browser.wit` — otherwise `bindings.go` must be regenerated
 from the new WIT first, and the SHA-256 recorded above updated.

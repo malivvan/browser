@@ -6,7 +6,7 @@
 #   sh runtime/get-source.sh [workdir]
 #
 # The workdir defaults to /tmp/tinybrowser-clone. Nothing under
-# browser/tinybrowser.wasm is touched.
+# runtime.wasm is touched.
 set -eu
 
 REPO="https://github.com/tinybrowser-dev/tinybrowser.git"

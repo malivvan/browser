@@ -406,7 +406,7 @@ func RetryableBrowserTool(name string) bool {
 	}
 }
 
-//go:embed tinybrowser.wasm
+//go:embed runtime.wasm
 var wasm []byte
 
 // compiled holds the engine's compiled code, shared across every runtime of

@@ -1,7 +1,7 @@
 # Vendored tinybrowser engine source
 
 This directory pins the Rust source of the engine that this module embeds as
-`tinybrowser.wasm` at the repository root. See [`../../ENGINE.md`](../../ENGINE.md)
+`runtime.wasm` at the repository root. See [`../../ENGINE.md`](../../ENGINE.md)
 for the full provenance, build recipe and embedding notes.
 
 ## Provenance
@@ -47,7 +47,7 @@ submodules under `third_party/` (`blitz`, `rquickjs` with its nested
 - The wasm build needs the pinned nightly (`nightly-2026-11-06`) plus
   `rust-src` and the `wasm32-wasip2` target, not the stable toolchain.
 - `get-source.sh` (added here, not upstream) re-fetches the same tree from the
-  pinned commit into a scratch directory; it never touches `tinybrowser.wasm`.
+  pinned commit into a scratch directory; it never touches `runtime.wasm`.
 - `VENDORING.md` is this file; `AGENTS.md`, `CONTRIBUTING.md`, `README.md`,
   `CREDITS.md`, `LICENSE` and `NOTICE` are upstream's own.
 

@@ -94,7 +94,7 @@ jobs:
             ~/.cache/malivvan-browser
             ~/Library/Caches/malivvan-browser
             ~/AppData/Local/malivvan-browser
-          key: wazy-${{ runner.os }}-${{ hashFiles('tinybrowser.wasm') }}
+          key: wazy-${{ runner.os }}-${{ hashFiles('runtime.wasm') }}
           restore-keys: |
             wazy-${{ runner.os }}-
       - name: go test
@@ -119,7 +119,7 @@ jobs:
             ~/.cache/malivvan-browser
             ~/Library/Caches/malivvan-browser
             ~/AppData/Local/malivvan-browser
-          key: wazy-${{ runner.os }}-${{ hashFiles('tinybrowser.wasm') }}
+          key: wazy-${{ runner.os }}-${{ hashFiles('runtime.wasm') }}
           restore-keys: |
             wazy-${{ runner.os }}-
       - name: go test with coverage

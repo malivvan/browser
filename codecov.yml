@@ -34,7 +34,7 @@ ignore:
   - "bindings/"
   # Vendored Rust engine source and the embedded binary artifact.
   - "runtime/"
-  - "tinybrowser.wasm"
+  - "runtime.wasm"
   # Developer helper tools (not part of the library surface).
   - "scripts/"
   # Offline fixtures.
