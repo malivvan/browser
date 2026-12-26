@@ -45,7 +45,7 @@ func Extract(htmlContent, baseURL string, o Options) (Article, error) {
 	if err != nil {
 		return Article{}, err
 	}
-	meta, md := extractPageMetadata(rawDoc, htmlContent, baseURL)
+	meta, md := extractPageMetadata(rawDoc, baseURL)
 
 	opts := ReadabilityOptions{
 		CharThreshold:    o.CharThreshold,
@@ -121,22 +121,10 @@ type pageMeta struct {
 }
 
 var (
-	metaOGFields = map[string]string{
-		"og:title": "title", "twitter:title": "title", "title": "title",
-		"og:description": "excerpt", "twitter:description": "excerpt", "description": "excerpt",
-		"og:site_name": "siteName", "application-name": "siteName",
-		"og:image": "image", "twitter:image": "image", "twitter:image:src": "image",
-		"article:published_time": "published", "og:article:published_time": "published",
-		"datePublished": "published", "pubdate": "published", "date": "published",
-		"article:modified_time": "modified", "og:updated_time": "modified", "dateModified": "modified",
-		"article:author": "byline", "og:article:author": "byline",
-		"author": "byline", "twitter:creator": "byline", "dc:creator": "byline",
-		"byl": "byline",
-	}
 	bylineClassPattern = regexp.MustCompile(`(?i)byline|author|dateline|writtenby|p-author`)
 )
 
-func extractPageMetadata(doc *dom.VDocument, rawHTML, baseURL string) (pageMeta, map[string]string) {
+func extractPageMetadata(doc *dom.VDocument, baseURL string) (pageMeta, map[string]string) {
 	var meta pageMeta
 	md := map[string]string{}
 
@@ -247,7 +235,6 @@ func extractPageMetadata(doc *dom.VDocument, rawHTML, baseURL string) (pageMeta,
 	if meta.published == "" && jsonld.PublishedTime != "" {
 		meta.published = jsonld.PublishedTime
 	}
-	_ = rawHTML
 	return meta, md
 }
 

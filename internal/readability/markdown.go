@@ -11,6 +11,21 @@ import (
 	"github.com/malivvan/browser/internal/readability/dom"
 )
 
+// Markdown rendering patterns, compiled once instead of per call.
+var (
+	markdownEscapePattern    = regexp.MustCompile(`([*_\[\]\\` + "`" + `])`)
+	markdownTrailingSpace    = regexp.MustCompile(`\s$`)
+	markdownLeadingSpace     = regexp.MustCompile(`^\s`)
+	markdownPunctuation      = regexp.MustCompile(`[.,!?;:)]`)
+	markdownWhitespaceRun    = regexp.MustCompile(`[ \t]+`)
+	markdownBacktickRun      = regexp.MustCompile("`+")
+	markdownOnlyBackticks    = regexp.MustCompile("^`+$")
+	markdownLangPattern      = regexp.MustCompile(`language-([a-zA-Z0-9_-]+)`)
+	markdownTrimCodeEdges    = regexp.MustCompile(`^\s*\n|\s+$`)
+	markdownTrailingNewlines = regexp.MustCompile(`\n+$`)
+	markdownBlankLines       = regexp.MustCompile(`\n{3,}`)
+)
+
 // escapeMarkdown escapes Markdown special characters in text.
 // This ensures that special characters like asterisks and underscores are
 // treated as literal characters rather than Markdown formatting.
@@ -31,8 +46,7 @@ func escapeMarkdown(text string) string {
 	decodedText = strings.ReplaceAll(decodedText, "&nbsp;", " ")
 
 	// Escape Markdown special characters
-	re := regexp.MustCompile(`([*_\[\]\\` + "`" + `])`)
-	return re.ReplaceAllString(decodedText, `\$1`)
+	return markdownEscapePattern.ReplaceAllString(decodedText, `\$1`)
 }
 
 // joinMarkdownParts joins an array of markdown strings, adding spaces where needed between inline elements/text.
@@ -58,9 +72,9 @@ func joinMarkdownParts(parts []string) string {
 			result.WriteString(part)
 		} else {
 			// Check if previous result ends with whitespace
-			endsWithWhitespace := regexp.MustCompile(`\s$`).MatchString(result.String())
+			endsWithWhitespace := markdownTrailingSpace.MatchString(result.String())
 			// Check if current part starts with whitespace
-			startsWithWhitespace := regexp.MustCompile(`^\s`).MatchString(part)
+			startsWithWhitespace := markdownLeadingSpace.MatchString(part)
 
 			if !endsWithWhitespace && !startsWithWhitespace {
 				// Don't add space if current part starts with punctuation
@@ -68,7 +82,7 @@ func joinMarkdownParts(parts []string) string {
 				if len(part) > 0 {
 					firstChar = string(part[0])
 				}
-				if !regexp.MustCompile(`[.,!?;:)]`).MatchString(firstChar) {
+				if !markdownPunctuation.MatchString(firstChar) {
 					result.WriteString(" ") // Add a single space
 				}
 			}
@@ -123,7 +137,7 @@ func convertNodeToMarkdown(node dom.VNode, parentTagName string, depth int, isFi
 			return textNode.TextContent // Keep raw text
 		}
 		// Replace sequences of space/tab with a single space
-		text := regexp.MustCompile(`[ \t]+`).ReplaceAllString(textNode.TextContent, " ")
+		text := markdownWhitespaceRun.ReplaceAllString(textNode.TextContent, " ")
 		if text == "" {
 			return ""
 		}
@@ -195,8 +209,7 @@ func convertNodeToMarkdown(node dom.VNode, parentTagName string, depth int, isFi
 			codeContent := childrenMarkdown
 
 			// Find all backtick sequences to determine delimiter
-			backtickRe := regexp.MustCompile("`+")
-			backtickMatches := backtickRe.FindAllString(codeContent, -1)
+			backtickMatches := markdownBacktickRun.FindAllString(codeContent, -1)
 			longestSequence := 0
 			for _, match := range backtickMatches {
 				if len(match) > longestSequence {
@@ -206,14 +219,13 @@ func convertNodeToMarkdown(node dom.VNode, parentTagName string, depth int, isFi
 			delimiter := strings.Repeat("`", longestSequence+1)
 
 			// Check if content consists only of backticks
-			onlyBackticksRe := regexp.MustCompile("^`+$")
-			if onlyBackticksRe.MatchString(codeContent) && len(codeContent) >= len(delimiter) {
+			if markdownOnlyBackticks.MatchString(codeContent) && len(codeContent) >= len(delimiter) {
 				delimiter = strings.Repeat("`", len(codeContent)+1)
 			}
 
 			// Determine if padding is needed
 			startsOrEndsWithBacktick := strings.HasPrefix(codeContent, "`") || strings.HasSuffix(codeContent, "`")
-			consistsOnlyOfBackticks := onlyBackticksRe.MatchString(codeContent)
+			consistsOnlyOfBackticks := markdownOnlyBackticks.MatchString(codeContent)
 			isEmptyOrWhitespace := strings.TrimSpace(codeContent) == ""
 			needsPadding := startsOrEndsWithBacktick || consistsOnlyOfBackticks || isEmptyOrWhitespace
 
@@ -250,14 +262,14 @@ func convertNodeToMarkdown(node dom.VNode, parentTagName string, depth int, isFi
 		lang := ""
 		if codeChild != nil {
 			classAttr := codeChild.Attributes["class"]
-			langMatch := regexp.MustCompile(`language-([a-zA-Z0-9_-]+)`).FindStringSubmatch(classAttr)
+			langMatch := markdownLangPattern.FindStringSubmatch(classAttr)
 			if len(langMatch) > 1 {
 				lang = langMatch[1]
 			}
 		}
 
 		// Clean code content
-		cleanedCodeContent := regexp.MustCompile(`^\s*\n|\s+$`).ReplaceAllString(rawCodeContent, "")
+		cleanedCodeContent := markdownTrimCodeEdges.ReplaceAllString(rawCodeContent, "")
 
 		// Special handling for markdown code blocks
 		if lang == "markdown" || lang == "md" {
@@ -335,7 +347,7 @@ func convertNodeToMarkdown(node dom.VNode, parentTagName string, depth int, isFi
 				if childTagName == "ul" || childTagName == "ol" {
 					nestedListMd := convertNodeToMarkdown(childElement, tagName, depth+1, false)
 					if nestedListMd != "" {
-						nestedListParts = append(nestedListParts, regexp.MustCompile(`\n+$`).ReplaceAllString(nestedListMd, ""))
+						nestedListParts = append(nestedListParts, markdownTrailingNewlines.ReplaceAllString(nestedListMd, ""))
 					}
 				} else {
 					mainContentParts = append(mainContentParts, convertNodeToMarkdown(childElement, tagName, depth, false))
@@ -545,7 +557,7 @@ func ToMarkdown(element *dom.VElement) string {
 	markdown = strings.TrimSpace(markdown)
 
 	// Normalize block spacing: Replace 3 or more newlines with exactly two
-	markdown = regexp.MustCompile(`\n{3,}`).ReplaceAllString(markdown, "\n\n")
+	markdown = markdownBlankLines.ReplaceAllString(markdown, "\n\n")
 
 	return markdown
 }

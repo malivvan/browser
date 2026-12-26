@@ -11,6 +11,18 @@ import (
 	"github.com/malivvan/browser/internal/readability/util"
 )
 
+// URL shape patterns used by page-type classification. Compiled once so the
+// hot path never recompiles them.
+var (
+	digitOnlyPattern    = regexp.MustCompile(`^\d+$`)
+	alphaNumericPattern = regexp.MustCompile(`^[a-zA-Z0-9-_]+$`)
+	hasDigitPattern     = regexp.MustCompile(`\d`)
+	alphaOnlyPattern    = regexp.MustCompile(`^[a-zA-Z-_]+$`)
+	topLevelPattern     = regexp.MustCompile(`^https?://[^/]+/?$`)
+	userPagePattern     = regexp.MustCompile(`^https?://[^/]+/[^/]+/?$`)
+	threeDepthPattern   = regexp.MustCompile(`^https?://[^/]+/[^/]+/[^/]+/[^/]*$`)
+)
+
 // ClassifyPageType classifies a document as an article or other type of page.
 // It uses various heuristics including URL pattern, semantic tags, text length,
 // link density, and more to determine the page type. This classification helps
@@ -35,49 +47,43 @@ func ClassifyPageType(
 		charThreshold = util.DefaultCharThreshold
 	}
 
-	// URLパターンによる判定（URLが提供された場合）
+	// URL-pattern checks: a strong signal wins when the URL is provided.
 	if url != "" {
-		// URLパターンが強い指標になる場合は、それを優先
 		if strings.Contains(url, "/articles/") {
-			// 候補がある場合のみ ARTICLE として扱う
+			// Only treat it as an article when content candidates exist.
 			if len(candidates) > 0 {
 				return PageTypeArticle
 			}
 			return PageTypeOther
 		}
 
-		// 追加: 末尾に英単語ではなさそうなハッシュ・連番・UUIDのような文字列を含む場合
+		// A trailing segment that looks like a hash, sequence number or UUID
+		// (not an ordinary word) is likely an article ID.
 		urlParts := strings.Split(url, "/")
 		lastPart := urlParts[len(urlParts)-1]
 
-		// 末尾の部分が存在し、.htmlなどの拡張子を含む場合はその前の部分を取得
+		// Strip a trailing extension such as ".html".
 		lastPartWithoutExt := strings.Split(lastPart, ".")[0]
 
-		// 数字のみ、または数字と英字の混合で、かつ5文字以上の場合は記事IDと判断
-		digitOnlyPattern := regexp.MustCompile(`^\d+$`)
-		alphaNumericPattern := regexp.MustCompile(`^[a-zA-Z0-9-_]+$`)
-		hasDigitPattern := regexp.MustCompile(`\d`)
-
-		if digitOnlyPattern.MatchString(lastPartWithoutExt) || // 数字のみ
-			(alphaNumericPattern.MatchString(lastPartWithoutExt) && // 英数字のみ
-				hasDigitPattern.MatchString(lastPartWithoutExt) && // 少なくとも1つの数字を含む
-				len(lastPartWithoutExt) >= 5) { // 5文字以上
-			// 候補がある場合のみ ARTICLE として扱う
+		// Digits only, or alphanumerics with at least one digit and five or
+		// more characters, look like an article ID.
+		if digitOnlyPattern.MatchString(lastPartWithoutExt) || // digits only
+			(alphaNumericPattern.MatchString(lastPartWithoutExt) && // alphanumeric only
+				hasDigitPattern.MatchString(lastPartWithoutExt) && // at least one digit
+				len(lastPartWithoutExt) >= 5) { // five or more characters
+			// Only treat it as an article when content candidates exist.
 			if len(candidates) > 0 {
 				return PageTypeArticle
 			}
 			return PageTypeOther
 		}
 
-		// トップレベルドメインやユーザーページは OTHER の可能性が高い
-		topLevelPattern := regexp.MustCompile(`^https?://[^/]+/?$`)
-		userPagePattern := regexp.MustCompile(`^https?://[^/]+/[^/]+/?$`)
-
+		// Top-level domains and user pages are likely OTHER.
 		if topLevelPattern.MatchString(url) || userPagePattern.MatchString(url) {
-			// ただし、内容が明らかに記事の場合は例外
+			// Exception: clearly article-like content with long text and low
+			// link density.
 			if len(candidates) > 0 {
 				textLength := GetInnerText(candidates[0], false)
-				// 非常に長いテキストがあり、リンク密度が低い場合のみ ARTICLE
 				if len(textLength) > charThreshold*2 && GetLinkDensity(candidates[0]) < 0.3 {
 					return PageTypeArticle
 				}
@@ -86,7 +92,7 @@ func ClassifyPageType(
 		}
 	}
 
-	// 候補がない場合は OTHER
+	// No candidates means OTHER.
 	if len(candidates) == 0 {
 		return PageTypeOther
 	}
@@ -322,38 +328,35 @@ func IsSemanticTag(element *dom.VElement) bool {
 // Returns:
 //   - PageType: Either PageTypeArticle or PageTypeOther based on URL patterns
 func GetExpectedPageTypeByUrl(url string) PageType {
-	// URLパターンに基づく判定
-	// 記事ページのパターン: /articles/ を含む、または特定のパターンに一致
+	// URL-pattern classification: article-like URLs get ARTICLE, everything
+	// else OTHER.
 	if strings.Contains(url, "/articles/") {
 		return PageTypeArticle
 	}
 
-	// 3階層以上の深さを持つパス（少なくとも3つのスラッシュで区切られたパス）
-	threeDepthPattern := regexp.MustCompile(`^https?://[^/]+/[^/]+/[^/]+/[^/]*$`)
+	// Paths at least three levels deep (three slashes after the host).
 	if threeDepthPattern.MatchString(url) {
 		return PageTypeArticle
 	}
 
-	// 追加: 末尾に英単語ではなさそうなハッシュ・連番・UUIDのような文字列を含む場合
+	// A trailing segment that looks like a hash, sequence number or UUID is
+	// likely an article ID.
 	urlParts := strings.Split(url, "/")
 	lastPart := urlParts[len(urlParts)-1]
 
-	// 末尾の部分が存在し、.htmlなどの拡張子を含む場合はその前の部分を取得
+	// Strip a trailing extension such as ".html".
 	lastPartWithoutExt := strings.Split(lastPart, ".")[0]
 
-	// 数字のみ、または数字と英字の混合で、かつ5文字以上の場合は記事IDと判断
-	digitOnlyPattern := regexp.MustCompile(`^\d+$`)
-	alphaNumericPattern := regexp.MustCompile(`^[a-zA-Z0-9-_]+$`)
-	hasDigitPattern := regexp.MustCompile(`\d`)
-
-	if digitOnlyPattern.MatchString(lastPartWithoutExt) || // 数字のみ
-		(alphaNumericPattern.MatchString(lastPartWithoutExt) && // 英数字のみ
-			hasDigitPattern.MatchString(lastPartWithoutExt) && // 少なくとも1つの数字を含む
-			len(lastPartWithoutExt) >= 5) { // 5文字以上
+	// Digits only, or alphanumerics with at least one digit and five or more
+	// characters, look like an article ID.
+	if digitOnlyPattern.MatchString(lastPartWithoutExt) || // digits only
+		(alphaNumericPattern.MatchString(lastPartWithoutExt) && // alphanumeric only
+			hasDigitPattern.MatchString(lastPartWithoutExt) && // at least one digit
+			len(lastPartWithoutExt) >= 5) { // five or more characters
 		return PageTypeArticle
 	}
 
-	// トップページやユーザーページなど
+	// Top-level pages, user pages, etc.
 	return PageTypeOther
 }
 
@@ -371,28 +374,24 @@ func AnalyzeUrlPattern(url string) string {
 	urlParts := strings.Split(url, "/")
 	lastPart := urlParts[len(urlParts)-1]
 
-	// 末尾の部分が存在し、.htmlなどの拡張子を含む場合はその前の部分を取得
+	// Strip a trailing extension such as ".html".
 	lastPartWithoutExt := strings.Split(lastPart, ".")[0]
 
 	if lastPartWithoutExt == "" {
-		return "末尾なし"
+		return "no trailing segment"
 	}
 
-	digitOnlyPattern := regexp.MustCompile(`^\d+$`)
 	if digitOnlyPattern.MatchString(lastPartWithoutExt) {
-		return "数字のみ (" + lastPartWithoutExt + ")"
+		return "digits only (" + lastPartWithoutExt + ")"
 	}
 
-	alphaNumericPattern := regexp.MustCompile(`^[a-zA-Z0-9-_]+$`)
-	hasDigitPattern := regexp.MustCompile(`\d`)
 	if alphaNumericPattern.MatchString(lastPartWithoutExt) && hasDigitPattern.MatchString(lastPartWithoutExt) {
-		return "英数字混合 (" + lastPartWithoutExt + ")"
+		return "mixed alphanumeric (" + lastPartWithoutExt + ")"
 	}
 
-	alphaOnlyPattern := regexp.MustCompile(`^[a-zA-Z-_]+$`)
 	if alphaOnlyPattern.MatchString(lastPartWithoutExt) {
-		return "英字のみ (" + lastPartWithoutExt + ")"
+		return "letters only (" + lastPartWithoutExt + ")"
 	}
 
-	return "その他 (" + lastPartWithoutExt + ")"
+	return "other (" + lastPartWithoutExt + ")"
 }

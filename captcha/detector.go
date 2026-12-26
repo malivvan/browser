@@ -17,8 +17,10 @@ type Probe interface {
 }
 
 var (
-	iframeChallenge = regexp.MustCompile(`(?i)(iframe[^>]+src=["'][^"']*(recaptcha|hcaptcha|challenges\.cloudflare\.com|turnstile|awswaf|datadome|geetest))|(recaptcha|hcaptcha|cf-turnstile|turnstile|awswaf|datadome|geetest)`)
-	selectorMarkers = []struct {
+	iframeChallenge  = regexp.MustCompile(`(?i)(iframe[^>]+src=["'][^"']*(recaptcha|hcaptcha|challenges\.cloudflare\.com|turnstile|awswaf|datadome|geetest))|(recaptcha|hcaptcha|cf-turnstile|turnstile|awswaf|datadome|geetest)`)
+	captchaImageHint = regexp.MustCompile(`(?i)(captcha|securimage|kaptcha|verify[^a-z]*(image|code)|challenge[^a-z]*image|image[^a-z]*code)`)
+	captchaInputHint = regexp.MustCompile(`(?i)(captcha|verification[^a-z]*code|image[^a-z]*code|enter[^a-z]*code|security[^a-z]*code)`)
+	selectorMarkers  = []struct {
 		needle string
 		typ    ChallengeType
 		weight float64
@@ -119,8 +121,6 @@ func DetectDOM(pageHTML string) ChallengeInfo {
 	// Element attributes catch the widget containers and image captchas.
 	hasCaptchaImage := false
 	hasCaptchaInput := false
-	imageHint := regexp.MustCompile(`(?i)(captcha|securimage|kaptcha|verify[^a-z]*(image|code)|challenge[^a-z]*image|image[^a-z]*code)`)
-	inputHint := regexp.MustCompile(`(?i)(captcha|verification[^a-z]*code|image[^a-z]*code|enter[^a-z]*code|security[^a-z]*code)`)
 	if doc, err := html.Parse(strings.NewReader(pageHTML)); err == nil {
 		var walk func(*html.Node)
 		walk = func(n *html.Node) {
@@ -152,14 +152,14 @@ func DetectDOM(pageHTML string) ChallengeInfo {
 				}
 				if n.Data == "img" || n.Data == "canvas" {
 					hintSource := strings.Join([]string{id, class, attrs["alt"], name, src, attrs["aria-label"]}, " ")
-					if imageHint.MatchString(hintSource) {
+					if captchaImageHint.MatchString(hintSource) {
 						hasCaptchaImage = true
 						add(TypeImageToText, 0.65, "dom:"+n.Data+"-captcha")
 					}
 				}
 				if n.Data == "input" || n.Data == "textarea" {
 					hintSource := strings.Join([]string{id, class, name, attrs["placeholder"], attrs["aria-label"]}, " ")
-					if inputHint.MatchString(hintSource) {
+					if captchaInputHint.MatchString(hintSource) {
 						hasCaptchaInput = true
 						add(TypeImageToText, 0.35, "dom:captcha-input")
 					}

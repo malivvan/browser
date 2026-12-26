@@ -2,35 +2,35 @@ package util
 
 import "regexp"
 
-// DefaultNTopCandidates は、候補を分析する際に考慮するトップ候補の数です。
+// DefaultNTopCandidates is the number of top candidates considered when analyzing candidates.
 const DefaultNTopCandidates = 5
 
-// DefaultCharThreshold は、結果を返すために記事が持つべき最小文字数です。
+// DefaultCharThreshold is the minimum number of characters an article must have to be returned.
 const DefaultCharThreshold = 500
 
-// DefaultTagsToScore はデフォルトでスコアリングする要素タグです。
+// DefaultTagsToScore is the default set of element tags that are scored.
 var DefaultTagsToScore = []string{
 	"section", "h2", "h3", "h4", "h5", "h6", "p", "td", "pre",
 }
 
-// Regexps は、readability内で使用されるすべての正規表現です。
+// Regexps holds all regular expressions used by readability.
 var Regexps = struct {
-	// UnlikelyCandidates は、コンテンツとして不適切な要素を識別するための正規表現です。
+	// UnlikelyCandidates matches elements that are unlikely to be content.
 	UnlikelyCandidates *regexp.Regexp
 
-	// OkMaybeItsACandidate は、UnlikelyCandidatesに一致しても候補として考慮される可能性のある要素を識別するための正規表現です。
+	// OkMaybeItsACandidate matches elements that may still be a candidate even if they matched UnlikelyCandidates.
 	OkMaybeItsACandidate *regexp.Regexp
 
-	// Positive は、コンテンツとして適切な要素を識別するための正規表現です。
+	// Positive matches elements that are likely to be content.
 	Positive *regexp.Regexp
 
-	// Negative は、コンテンツとして不適切な要素を識別するための正規表現です。
+	// Negative matches elements that are unlikely to be content.
 	Negative *regexp.Regexp
 
-	// Commas は、ラテン語、シンディ語、中国語、その他の様々なスクリプトで使用されるコンマを識別するための正規表現です。
+	// Commas matches comma characters across Latin, Sindhi, Chinese and other scripts.
 	Commas *regexp.Regexp
 
-	// Normalize は、空白を正規化するための正規表現です。
+	// Normalize matches runs of whitespace for normalization.
 	Normalize *regexp.Regexp
 }{
 	UnlikelyCandidates:   regexp.MustCompile(`-ad-|ai2html|banner|breadcrumbs|combx|comment|community|cover-wrap|disqus|extra|footer|gdpr|header|legends|menu|related|remark|replies|rss|shoutbox|sidebar|skyscraper|social|sponsor|supplemental|ad-break|agegate|pagination|pager|popup|yom-remote`),
@@ -41,7 +41,7 @@ var Regexps = struct {
 	Normalize:            regexp.MustCompile(`\s{2,}`),
 }
 
-// DivToPElems は、hasChildBlockElementで使用される要素のセットです。
+// DivToPElems is the set of elements treated as block-level by hasChildBlockElement.
 var DivToPElems = map[string]bool{
 	"blockquote": true,
 	"dl":         true,
@@ -54,7 +54,7 @@ var DivToPElems = map[string]bool{
 	"ul":         true,
 }
 
-// PhrasingElems は、isPhrasingContentで使用される要素のスライスです。
+// PhrasingElems is the list of elements treated as phrasing content by isPhrasingContent.
 var PhrasingElems = []string{
 	"abbr", "audio", "b", "bdo", "br", "button", "cite", "code", "data",
 	"datalist", "dfn", "em", "embed", "i", "img", "input", "kbd", "label",

@@ -230,11 +230,9 @@ func decodeImageDataURL(raw string) ([]byte, string, bool) {
 		}
 		return decoded, mime, true
 	}
-	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(payload))
-	if err != nil {
-		return nil, "", false
-	}
-	return decoded, mime, true
+	// Non-base64 data URLs are rare for images; treat the payload as base64
+	// only when the header advertised it, so an undecodable payload fails.
+	return nil, "", false
 }
 
 func (p *Page) fetchCaptchaImageLocked(ctx context.Context, rawURL string) ([]byte, string) {

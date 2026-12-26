@@ -41,14 +41,14 @@ func (p *Page) Navigate(ctx context.Context, rawURL, profile string, wait bool) 
 	target.mu.Lock()
 	defer target.mu.Unlock()
 	// Navigation is a fresh context: render a full snapshot, not a delta.
-	text, err := target.navigateLocked(ctx, rawURL, "", wait)
+	text, err := target.navigateLocked(ctx, rawURL, wait)
 	if err != nil {
 		return "", target.failed(ctx, err)
 	}
 	return text, nil
 }
 
-func (p *Page) navigateLocked(ctx context.Context, rawURL, profile string, wait bool) (string, error) {
+func (p *Page) navigateLocked(ctx context.Context, rawURL string, wait bool) (string, error) {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
 		return "", errors.New("browser_navigate: url is required")
@@ -82,14 +82,15 @@ func (p *Page) navigateLocked(ctx context.Context, rawURL, profile string, wait 
 	if _, err := browser.Unwrap(tab.Goto(ctx, rawURL)); err != nil {
 		return "", err
 	}
+	// wait selects whether future timers get a short settling period before the
+	// snapshot is taken; without it, the wait stops as soon as only future
+	// timers remain.
+	settle := time.Duration(0)
 	if wait {
-		if _, err := p.engine.WaitFor(ctx, tab, 0); err != nil && !errors.Is(err, ErrBusy) {
-			return "", err
-		}
-	} else {
-		if _, err := p.engine.WaitFor(ctx, tab, 0); err != nil && !errors.Is(err, ErrBusy) {
-			return "", err
-		}
+		settle = 2 * time.Second
+	}
+	if _, err := p.engine.WaitFor(ctx, tab, settle); err != nil && !errors.Is(err, ErrBusy) {
+		return "", err
 	}
 	if p.drainLocked(ctx, tab) {
 		return "", fmt.Errorf("%s did not load", rawURL)

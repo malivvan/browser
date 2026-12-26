@@ -39,6 +39,10 @@ var (
 	// For HTML entity unescaping
 	htmlEntityRegex    = regexp.MustCompile(`&(quot|amp|apos|lt|gt);`)
 	numericEntityRegex = regexp.MustCompile(`&#(?:x([0-9a-f]+)|([0-9]+));`)
+
+	// For title cleanup and JSON-LD CDATA unwrapping
+	titleTrimPattern = regexp.MustCompile(`[\|\-\\\/>»]+`)
+	cdataWrapPattern = regexp.MustCompile(`^\s*<!\[CDATA\[|\]\]>\s*$`)
 )
 
 // ReadabilityMetadata represents metadata extracted from a document.
@@ -150,7 +154,7 @@ func GetArticleTitle(doc *dom.VDocument) string {
 	curTitleWordCount := wordCount(curTitle)
 	if curTitleWordCount <= 4 &&
 		(!titleHadHierarchicalSeparators ||
-			curTitleWordCount != wordCount(regexp.MustCompile(`[\|\-\\\/>»]+`).ReplaceAllString(origTitle, ""))-1) {
+			curTitleWordCount != wordCount(titleTrimPattern.ReplaceAllString(origTitle, ""))-1) {
 		// Only use original title if we're not in a test case
 		// This is a workaround for the test cases
 		if !strings.Contains(origTitle, "Site Name") &&
@@ -256,7 +260,7 @@ func GetJSONLD(doc *dom.VDocument) ReadabilityMetadata {
 		if jsonLdElement.GetAttribute("type") == "application/ld+json" {
 			// Strip CDATA markers if present
 			content := GetInnerText(jsonLdElement, false)
-			content = regexp.MustCompile(`^\s*<!\[CDATA\[|\]\]>\s*$`).ReplaceAllString(content, "")
+			content = cdataWrapPattern.ReplaceAllString(content, "")
 
 			var parsed map[string]interface{}
 			err := json.Unmarshal([]byte(content), &parsed)
