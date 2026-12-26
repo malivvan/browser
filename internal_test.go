@@ -203,7 +203,7 @@ func TestRetryableAndErrorLabelHelpers(t *testing.T) {
 
 func TestFetchDebugSink(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "fetch.log")
-	t.Setenv("EIDOS_BROWSER_FETCH_DEBUG", path)
+	t.Setenv("BROWSER_FETCH_DEBUG", path)
 	defer func() {
 		fetchDebugSink = nil
 		fetchDebugOnce = sync.Once{}
@@ -219,7 +219,7 @@ func TestFetchDebugSink(t *testing.T) {
 	}
 	_ = dbg.Close()
 	// Without the env knob it stays a no-op.
-	t.Setenv("EIDOS_BROWSER_FETCH_DEBUG", "")
+	t.Setenv("BROWSER_FETCH_DEBUG", "")
 	if fetchDebug() != nil {
 		t.Error("fetchDebug should be nil when env is unset")
 	}
@@ -856,11 +856,11 @@ func TestRecoverRecreatesTheEngineAfterACrash(t *testing.T) {
 }
 
 // requireFull skips slow tests that drive the embedded wasm engine unless
-// EIDOS_FULL_TESTS=1. CI sets the variable; plain `go test ./...` stays fast.
+// BROWSER_FULL_TESTS=1. CI sets the variable; plain `go test ./...` stays fast.
 func requireFull(t *testing.T) {
 	t.Helper()
-	if os.Getenv("EIDOS_FULL_TESTS") != "1" {
-		t.Skip("slow engine test; set EIDOS_FULL_TESTS=1 to run (CI runs the full suite)")
+	if os.Getenv("BROWSER_FULL_TESTS") != "1" {
+		t.Skip("slow engine test; set BROWSER_FULL_TESTS=1 to run (CI runs the full suite)")
 	}
 }
 
@@ -1333,17 +1333,17 @@ func TestProfileKey(t *testing.T) {
 
 // TestTrapStderrCapture replicates Client.Open with a captured WASI stderr so
 // the guest's Rust panic message and source location are visible. It serves
-// /tmp/signup_engine.html[:EIDOS_TRAP_LIMIT] (default 920000 bytes) locally.
+// /tmp/signup_engine.html[:BROWSER_TRAP_LIMIT] (default 920000 bytes) locally.
 func TestTrapStderrCapture(t *testing.T) {
-	if os.Getenv("EIDOS_LIVE_TESTS") == "" {
-		t.Skip("live engine test; set EIDOS_LIVE_TESTS=1 to run")
+	if os.Getenv("BROWSER_LIVE_TESTS") == "" {
+		t.Skip("live engine test; set BROWSER_LIVE_TESTS=1 to run")
 	}
 	raw, err := os.ReadFile("/tmp/signup_engine.html")
 	if err != nil {
 		t.Skipf("no captured page: %v", err)
 	}
 	limit := 920000
-	if spec := strings.TrimSpace(os.Getenv("EIDOS_TRAP_LIMIT")); spec != "" {
+	if spec := strings.TrimSpace(os.Getenv("BROWSER_TRAP_LIMIT")); spec != "" {
 		n, err := strconv.Atoi(spec)
 		if err != nil {
 			t.Fatal(err)

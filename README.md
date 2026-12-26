@@ -228,15 +228,15 @@ Full docs: <https://pkg.go.dev/github.com/malivvan/browser>.
 ```sh
 go mod tidy                                   # first checkout; also writes go.sum
 CGO_ENABLED=0 go test ./...                   # fast default: no wasm engine tests
-EIDOS_FULL_TESTS=1 CGO_ENABLED=0 go test ./... # full suite incl. engine tests
-EIDOS_FULL_TESTS=1 CGO_ENABLED=0 go test -race ./...
-EIDOS_FULL_TESTS=1 CGO_ENABLED=0 go test -coverprofile=coverage.out ./...
+BROWSER_FULL_TESTS=1 CGO_ENABLED=0 go test ./... # full suite incl. engine tests
+BROWSER_FULL_TESTS=1 CGO_ENABLED=0 go test -race ./...
+BROWSER_FULL_TESTS=1 CGO_ENABLED=0 go test -coverprofile=coverage.out ./...
 go tool cover -func=coverage.out | tail -1
 go vet -stdmethods=false ./...                # -stdmethods=false: generated bindings trip it
 ```
 
 The default `go test ./...` run stays fast: the slow end-to-end tests that
-instantiate the embedded wasm engine are skipped unless `EIDOS_FULL_TESTS=1`
+instantiate the embedded wasm engine are skipped unless `BROWSER_FULL_TESTS=1`
 is set. CI always sets it, so the full suite (and the coverage report) runs on
 GitHub Actions; `-short` is not required.
 
@@ -252,14 +252,14 @@ The 15 MB component is compiled once per test process; the wazy compilation
 cache lives under `os.UserCacheDir()` and is cached in CI. A few tests are
 opt-in and skip unless their env knob is set:
 
-- `EIDOS_LIVE_TESTS=1` — live navigation to corporate sign-up pages (network).
-- `EIDOS_LIVE_SCRATCH=1` — live fetch-trap harness with capture/replay modes.
+- `BROWSER_LIVE_TESTS=1` — live navigation to corporate sign-up pages (network).
+- `BROWSER_LIVE_SCRATCH=1` — live fetch-trap harness with capture/replay modes.
 
 ## CI and automation
 
 | Workflow | What it does |
 | --- | --- |
-| [`ci.yml`](.github/workflows/ci.yml) | `gofmt` check, `go mod tidy` check, `go vet`, full test matrix (Linux `-race`, macOS, Windows) with `EIDOS_FULL_TESTS=1`, and the coverage job that uploads to Codecov. |
+| [`ci.yml`](.github/workflows/ci.yml) | `gofmt` check, `go mod tidy` check, `go vet`, full test matrix (Linux `-race`, macOS, Windows) with `BROWSER_FULL_TESTS=1`, and the coverage job that uploads to Codecov. |
 | [`wasm.yml`](.github/workflows/wasm.yml) | Rebuilds `runtime.wasm` from the vendored Rust engine on a schedule, on manual dispatch and on engine-path changes; opens or updates a pull request when the rebuilt artifact differs from the committed one. |
 
 ### Rebuilding the engine

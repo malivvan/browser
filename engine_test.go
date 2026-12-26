@@ -235,14 +235,14 @@ func TestTransientOptIn(t *testing.T) {
 
 // FullTestsEnv enables the slow end-to-end tests that instantiate the embedded
 // wasm engine. Plain `go test ./...` stays fast by skipping them; CI sets
-// EIDOS_FULL_TESTS=1 to run the complete suite.
-const FullTestsEnv = "EIDOS_FULL_TESTS"
+// BROWSER_FULL_TESTS=1 to run the complete suite.
+const FullTestsEnv = "BROWSER_FULL_TESTS"
 
-// requireFull skips a slow engine test unless EIDOS_FULL_TESTS=1.
+// requireFull skips a slow engine test unless BROWSER_FULL_TESTS=1.
 func requireFull(t *testing.T) {
 	t.Helper()
 	if os.Getenv(FullTestsEnv) != "1" {
-		t.Skip("slow engine test; set EIDOS_FULL_TESTS=1 to run (CI runs the full suite)")
+		t.Skip("slow engine test; set BROWSER_FULL_TESTS=1 to run (CI runs the full suite)")
 	}
 }
 

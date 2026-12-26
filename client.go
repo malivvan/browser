@@ -164,14 +164,14 @@ func responseBodyAlreadyDecoded(header http.Header, body []byte) bool {
 }
 
 // fetchDebug returns the per-process fetch debug sink when
-// EIDOS_BROWSER_FETCH_DEBUG names a file, opened lazily and appended to.
+// BROWSER_FETCH_DEBUG names a file, opened lazily and appended to.
 var (
 	fetchDebugOnce sync.Once
 	fetchDebugSink *os.File
 )
 
 func fetchDebug() *os.File {
-	path := os.Getenv("EIDOS_BROWSER_FETCH_DEBUG")
+	path := os.Getenv("BROWSER_FETCH_DEBUG")
 	if path == "" {
 		return nil
 	}

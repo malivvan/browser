@@ -67,17 +67,17 @@ func renderHTMLReplay(t *testing.T, body []byte, timeout time.Duration) (trapped
 
 // TestSignupTrapBisect serves real byte prefixes of /tmp/signup_engine.html and
 // reports which prefix first traps complete-fetch. Sizes come from
-// EIDOS_BISECT_SIZES (comma-separated bytes) or the default ladder.
+// BROWSER_BISECT_SIZES (comma-separated bytes) or the default ladder.
 func TestSignupTrapBisect(t *testing.T) {
-	if os.Getenv("EIDOS_LIVE_TESTS") == "" {
-		t.Skip("live engine test; set EIDOS_LIVE_TESTS=1 to run")
+	if os.Getenv("BROWSER_LIVE_TESTS") == "" {
+		t.Skip("live engine test; set BROWSER_LIVE_TESTS=1 to run")
 	}
 	raw, err := os.ReadFile("/tmp/signup_engine.html")
 	if err != nil {
 		t.Skipf("no captured page: %v", err)
 	}
 	var sizes []int
-	if spec := strings.TrimSpace(os.Getenv("EIDOS_BISECT_SIZES")); spec != "" {
+	if spec := strings.TrimSpace(os.Getenv("BROWSER_BISECT_SIZES")); spec != "" {
 		for _, part := range strings.Split(spec, ",") {
 			part = strings.TrimSpace(part)
 			if part == "" {
@@ -134,8 +134,8 @@ func TestSignupTrapBisect(t *testing.T) {
 // on the current engine and passes after the chunk-reparse/retention leak is
 // fixed.
 func TestSignupTrapMinimalRepro(t *testing.T) {
-	if os.Getenv("EIDOS_LIVE_TESTS") == "" {
-		t.Skip("live engine test; set EIDOS_LIVE_TESTS=1 to run")
+	if os.Getenv("BROWSER_LIVE_TESTS") == "" {
+		t.Skip("live engine test; set BROWSER_LIVE_TESTS=1 to run")
 	}
 	const css = ".z0{margin:0}" // 13 bytes
 	// 70,000 rules = 910,000 bytes of valid CSS; with the surrounding document
@@ -162,10 +162,10 @@ func repeatByte(b string, n int) string {
 
 // TestSignupTrapSynthetic probes whether the trap depends on the raw style
 // text size, the CSS content, or the surrounding page. Cases come from
-// EIDOS_SYNTH_CASES (comma-separated); each case is a minimal document.
+// BROWSER_SYNTH_CASES (comma-separated); each case is a minimal document.
 func TestSignupTrapSynthetic(t *testing.T) {
-	if os.Getenv("EIDOS_LIVE_TESTS") == "" {
-		t.Skip("live engine test; set EIDOS_LIVE_TESTS=1 to run")
+	if os.Getenv("BROWSER_LIVE_TESTS") == "" {
+		t.Skip("live engine test; set BROWSER_LIVE_TESTS=1 to run")
 	}
 	wrapHead := func(inner string) string {
 		return "<!doctype html><html><head><meta charset=\"utf-8\"><title>t</title>" + inner +
@@ -190,9 +190,9 @@ func TestSignupTrapSynthetic(t *testing.T) {
 		"comment-900k-a":     wrapBody("<!--" + repeatByte("a", 900000) + "-->"),
 		"script-900k-a":      wrapHead("<script>" + repeatByte("a", 900000) + "</script>"),
 	}
-	spec := strings.TrimSpace(os.Getenv("EIDOS_SYNTH_CASES"))
+	spec := strings.TrimSpace(os.Getenv("BROWSER_SYNTH_CASES"))
 	if spec == "" {
-		t.Skip("set EIDOS_SYNTH_CASES to run")
+		t.Skip("set BROWSER_SYNTH_CASES to run")
 	}
 	_ = wrapBody
 	for _, name := range strings.Split(spec, ",") {
@@ -219,10 +219,10 @@ func TestSignupTrapSynthetic(t *testing.T) {
 
 // TestSignupTrapCSS loads real CSS slices from /tmp/signup_engine.html into a
 // minimal document to isolate the stylesheet content that traps. Cases come
-// from EIDOS_CSS_CASES.
+// from BROWSER_CSS_CASES.
 func TestSignupTrapCSS(t *testing.T) {
-	if os.Getenv("EIDOS_LIVE_TESTS") == "" {
-		t.Skip("live engine test; set EIDOS_LIVE_TESTS=1 to run")
+	if os.Getenv("BROWSER_LIVE_TESTS") == "" {
+		t.Skip("live engine test; set BROWSER_LIVE_TESTS=1 to run")
 	}
 	raw, err := os.ReadFile("/tmp/signup_engine.html")
 	if err != nil {
@@ -254,9 +254,9 @@ func TestSignupTrapCSS(t *testing.T) {
 		"css-window-918411": absDoc(918411, 961499),
 		"css-window-940000": absDoc(940000, 961499),
 	}
-	spec := strings.TrimSpace(os.Getenv("EIDOS_CSS_CASES"))
+	spec := strings.TrimSpace(os.Getenv("BROWSER_CSS_CASES"))
 	if spec == "" {
-		t.Skip("set EIDOS_CSS_CASES to run")
+		t.Skip("set BROWSER_CSS_CASES to run")
 	}
 	for _, name := range strings.Split(spec, ",") {
 		name = strings.TrimSpace(name)
@@ -296,10 +296,10 @@ func TestSignupTrapCSS(t *testing.T) {
 
 // TestSignupTrapEdits applies named structural edits to the real captured page
 // and reports whether the full page still traps. Cases come from
-// EIDOS_EDIT_CASES (comma-separated). Offsets are fixed to /tmp/signup_engine.html.
+// BROWSER_EDIT_CASES (comma-separated). Offsets are fixed to /tmp/signup_engine.html.
 func TestSignupTrapEdits(t *testing.T) {
-	if os.Getenv("EIDOS_LIVE_TESTS") == "" {
-		t.Skip("live engine test; set EIDOS_LIVE_TESTS=1 to run")
+	if os.Getenv("BROWSER_LIVE_TESTS") == "" {
+		t.Skip("live engine test; set BROWSER_LIVE_TESTS=1 to run")
 	}
 	raw, err := os.ReadFile("/tmp/signup_engine.html")
 	if err != nil {
@@ -359,9 +359,9 @@ func TestSignupTrapEdits(t *testing.T) {
 		"trunc-style-917950":    truncStyle(917950),
 		"drop-rule-and-spaces":  splice(ruleStart, ruleEnd, strings.Repeat(" ", ruleEnd-ruleStart)),
 	}
-	spec := strings.TrimSpace(os.Getenv("EIDOS_EDIT_CASES"))
+	spec := strings.TrimSpace(os.Getenv("BROWSER_EDIT_CASES"))
 	if spec == "" {
-		t.Skip("set EIDOS_EDIT_CASES to run")
+		t.Skip("set BROWSER_EDIT_CASES to run")
 	}
 	for _, name := range strings.Split(spec, ",") {
 		name = strings.TrimSpace(name)

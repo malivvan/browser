@@ -25,10 +25,10 @@ import (
 
 // TestBodyShapeCliff separates response body size from DOM node count: a
 // 1.5MB page built from one huge text node, the same size as many small
-// nodes, and a small body with many nodes. Runs when EIDOS_LIVE_TESTS=1.
+// nodes, and a small body with many nodes. Runs when BROWSER_LIVE_TESTS=1.
 func TestBodyShapeCliff(t *testing.T) {
-	if os.Getenv("EIDOS_LIVE_TESTS") == "" {
-		t.Skip("live engine test; set EIDOS_LIVE_TESTS=1 to run")
+	if os.Getenv("BROWSER_LIVE_TESTS") == "" {
+		t.Skip("live engine test; set BROWSER_LIVE_TESTS=1 to run")
 	}
 	const big = 1500 << 10
 	cases := []struct {
@@ -82,10 +82,10 @@ func TestBodyShapeCliff(t *testing.T) {
 }
 
 // TestResponseBodySizeCliff finds the response body size above which the
-// engine's complete-fetch traps. It runs only when EIDOS_LIVE_TESTS is set.
+// engine's complete-fetch traps. It runs only when BROWSER_LIVE_TESTS is set.
 func TestResponseBodySizeCliff(t *testing.T) {
-	if os.Getenv("EIDOS_LIVE_TESTS") == "" {
-		t.Skip("live engine test; set EIDOS_LIVE_TESTS=1 to run")
+	if os.Getenv("BROWSER_LIVE_TESTS") == "" {
+		t.Skip("live engine test; set BROWSER_LIVE_TESTS=1 to run")
 	}
 	sizes := []int{256 << 10, 600 << 10, 900 << 10, 1100 << 10, 1197557, 1500 << 10, 3000 << 10}
 	for _, size := range sizes {
@@ -234,12 +234,12 @@ func TestRedirectChainGzipCookiesAndNonASCIIHeaderDoNotCrashEngine(t *testing.T)
 }
 
 // TestLiveGoogleSignupDoesNotTrapEngine navigates the real engine to Google's
-// SignUp flow. It runs only when EIDOS_LIVE_TESTS is set, because it needs
-// network access. The fetch debug hook (EIDOS_BROWSER_FETCH_DEBUG) records
+// SignUp flow. It runs only when BROWSER_LIVE_TESTS is set, because it needs
+// network access. The fetch debug hook (BROWSER_FETCH_DEBUG) records
 // every exchange so a trap can be attributed to the fetch that triggered it.
 func TestLiveGoogleSignupDoesNotTrapEngine(t *testing.T) {
-	if os.Getenv("EIDOS_LIVE_TESTS") == "" {
-		t.Skip("live network test; set EIDOS_LIVE_TESTS=1 to run")
+	if os.Getenv("BROWSER_LIVE_TESTS") == "" {
+		t.Skip("live network test; set BROWSER_LIVE_TESTS=1 to run")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
@@ -276,10 +276,10 @@ func TestLiveGoogleSignupDoesNotTrapEngine(t *testing.T) {
 
 // TestGoogleSignupReplay replays the exact bytes Google served for the SignUp
 // name step, then bisects the content (truncations, script stripping) to find
-// what makes complete-fetch trap. Runs when EIDOS_LIVE_TESTS=1.
+// what makes complete-fetch trap. Runs when BROWSER_LIVE_TESTS=1.
 func TestGoogleSignupReplay(t *testing.T) {
-	if os.Getenv("EIDOS_LIVE_TESTS") == "" {
-		t.Skip("live engine test; set EIDOS_LIVE_TESTS=1 to run")
+	if os.Getenv("BROWSER_LIVE_TESTS") == "" {
+		t.Skip("live engine test; set BROWSER_LIVE_TESTS=1 to run")
 	}
 	raw, err := os.ReadFile("/tmp/signup_engine.html")
 	if err != nil {
@@ -341,17 +341,17 @@ func TestGoogleSignupReplay(t *testing.T) {
 }
 
 // Scratch harness for the live complete-fetch trap on accounts.google.com.
-// Every mode is gated on EIDOS_LIVE_SCRATCH=1 so normal test runs skip it.
+// Every mode is gated on BROWSER_LIVE_SCRATCH=1 so normal test runs skip it.
 //
-//	EIDOS_SCRATCH_MODE=plain    drive the live site with the default transport
-//	EIDOS_SCRATCH_MODE=capture  same, but record every hop under EIDOS_SCRATCH_SINK
-//	EIDOS_SCRATCH_MODE=drop     like capture, but drop/rewrite per env knobs:
-//	  EIDOS_SCRATCH_DROP     comma-separated case-insensitive header-name substrings
+//	BROWSER_SCRATCH_MODE=plain    drive the live site with the default transport
+//	BROWSER_SCRATCH_MODE=capture  same, but record every hop under BROWSER_SCRATCH_SINK
+//	BROWSER_SCRATCH_MODE=drop     like capture, but drop/rewrite per env knobs:
+//	  BROWSER_SCRATCH_DROP     comma-separated case-insensitive header-name substrings
 //	                             to remove from every hop
-//	  EIDOS_SCRATCH_KEEP     if set, drop every header whose name does NOT contain
+//	  BROWSER_SCRATCH_KEEP     if set, drop every header whose name does NOT contain
 //	                             one of these substrings
-//	  EIDOS_SCRATCH_MAXBODY  truncate the body to this many bytes
-//	EIDOS_SCRATCH_MODE=replay   re-serve the captured chain from a local server
+//	  BROWSER_SCRATCH_MAXBODY  truncate the body to this many bytes
+//	BROWSER_SCRATCH_MODE=replay   re-serve the captured chain from a local server
 type scratchTransport struct {
 	base  http.RoundTripper
 	tag   string
@@ -422,10 +422,10 @@ func (s *scratchTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 }
 
 func TestScratchLiveGoogleSignup(t *testing.T) {
-	if os.Getenv("EIDOS_LIVE_SCRATCH") == "" {
+	if os.Getenv("BROWSER_LIVE_SCRATCH") == "" {
 		t.Skip("live scratch test")
 	}
-	mode := os.Getenv("EIDOS_SCRATCH_MODE")
+	mode := os.Getenv("BROWSER_SCRATCH_MODE")
 	if mode == "" {
 		mode = "plain"
 	}
@@ -435,20 +435,20 @@ func TestScratchLiveGoogleSignup(t *testing.T) {
 	client := browser.Client{AnyHost: true}
 	if mode == "drop" || mode == "capture" {
 		tr := &scratchTransport{base: http.DefaultTransport, tag: mode}
-		if drop := os.Getenv("EIDOS_SCRATCH_DROP"); drop != "" {
+		if drop := os.Getenv("BROWSER_SCRATCH_DROP"); drop != "" {
 			tr.drop = strings.Split(drop, ",")
 		}
-		if keep := os.Getenv("EIDOS_SCRATCH_KEEP"); keep != "" {
+		if keep := os.Getenv("BROWSER_SCRATCH_KEEP"); keep != "" {
 			tr.keep = strings.Split(keep, ",")
 		}
-		if max := os.Getenv("EIDOS_SCRATCH_MAXBODY"); max != "" {
+		if max := os.Getenv("BROWSER_SCRATCH_MAXBODY"); max != "" {
 			n, err := strconv.ParseInt(max, 10, 64)
 			if err != nil {
 				t.Fatal(err)
 			}
 			tr.maxBy = n
 		}
-		if sink := os.Getenv("EIDOS_SCRATCH_SINK"); sink != "" {
+		if sink := os.Getenv("BROWSER_SCRATCH_SINK"); sink != "" {
 			tr.sink = sink
 			_ = os.MkdirAll(sink+"/"+mode, 0o755)
 		}
@@ -488,10 +488,10 @@ func TestScratchLiveGoogleSignup(t *testing.T) {
 }
 
 func TestScratchReplayCaptured(t *testing.T) {
-	if os.Getenv("EIDOS_LIVE_SCRATCH") == "" {
+	if os.Getenv("BROWSER_LIVE_SCRATCH") == "" {
 		t.Skip("live scratch test")
 	}
-	dir := os.Getenv("EIDOS_SCRATCH_REPLAY_DIR")
+	dir := os.Getenv("BROWSER_SCRATCH_REPLAY_DIR")
 	if dir == "" {
 		t.Skip("no replay dir")
 	}
