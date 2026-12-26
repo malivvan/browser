@@ -1,9 +1,11 @@
 // Package readability provides functionality to extract readable content from HTML documents.
 // It implements an algorithm similar to Mozilla's Readability.js to identify and extract
 // the main content from web pages, removing clutter, navigation, ads, and other non-content elements.
+
 package readability
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/malivvan/browser/internal/readability/dom"
@@ -621,4 +623,534 @@ func GetClassWeight(node *dom.VElement) float64 {
 	}
 
 	return weight
+}
+
+// URL shape patterns used by page-type classification. Compiled once so the
+// hot path never recompiles them.
+var (
+	digitOnlyPattern    = regexp.MustCompile(`^\d+$`)
+	alphaNumericPattern = regexp.MustCompile(`^[a-zA-Z0-9-_]+$`)
+	hasDigitPattern     = regexp.MustCompile(`\d`)
+	alphaOnlyPattern    = regexp.MustCompile(`^[a-zA-Z-_]+$`)
+	topLevelPattern     = regexp.MustCompile(`^https?://[^/]+/?$`)
+	userPagePattern     = regexp.MustCompile(`^https?://[^/]+/[^/]+/?$`)
+	threeDepthPattern   = regexp.MustCompile(`^https?://[^/]+/[^/]+/[^/]+/[^/]*$`)
+)
+
+// ClassifyPageType classifies a document as an article or other type of page.
+// It uses various heuristics including URL pattern, semantic tags, text length,
+// link density, and more to determine the page type. This classification helps
+// the extraction process decide how to handle different types of content.
+//
+// Parameters:
+//   - doc: The parsed HTML document
+//   - candidates: The list of content candidates found by the scoring algorithm
+//   - charThreshold: The minimum character threshold for article content
+//   - url: The URL of the page (optional, used for URL pattern analysis)
+//
+// Returns:
+//   - PageType: Either PageTypeArticle or PageTypeOther
+func ClassifyPageType(
+	doc *dom.VDocument,
+	candidates []*dom.VElement,
+	charThreshold int,
+	url string,
+) PageType {
+	// If charThreshold is not provided, use the default
+	if charThreshold <= 0 {
+		charThreshold = util.DefaultCharThreshold
+	}
+
+	// URL-pattern checks: a strong signal wins when the URL is provided.
+	if url != "" {
+		if strings.Contains(url, "/articles/") {
+			// Only treat it as an article when content candidates exist.
+			if len(candidates) > 0 {
+				return PageTypeArticle
+			}
+			return PageTypeOther
+		}
+
+		// A trailing segment that looks like a hash, sequence number or UUID
+		// (not an ordinary word) is likely an article ID.
+		urlParts := strings.Split(url, "/")
+		lastPart := urlParts[len(urlParts)-1]
+
+		// Strip a trailing extension such as ".html".
+		lastPartWithoutExt := strings.Split(lastPart, ".")[0]
+
+		// Digits only, or alphanumerics with at least one digit and five or
+		// more characters, look like an article ID.
+		if digitOnlyPattern.MatchString(lastPartWithoutExt) || // digits only
+			(alphaNumericPattern.MatchString(lastPartWithoutExt) && // alphanumeric only
+				hasDigitPattern.MatchString(lastPartWithoutExt) && // at least one digit
+				len(lastPartWithoutExt) >= 5) { // five or more characters
+			// Only treat it as an article when content candidates exist.
+			if len(candidates) > 0 {
+				return PageTypeArticle
+			}
+			return PageTypeOther
+		}
+
+		// Top-level domains and user pages are likely OTHER.
+		if topLevelPattern.MatchString(url) || userPagePattern.MatchString(url) {
+			// Exception: clearly article-like content with long text and low
+			// link density.
+			if len(candidates) > 0 {
+				textLength := GetInnerText(candidates[0], false)
+				if len(textLength) > charThreshold*2 && GetLinkDensity(candidates[0]) < 0.3 {
+					return PageTypeArticle
+				}
+			}
+			return PageTypeOther
+		}
+	}
+
+	// No candidates means OTHER.
+	if len(candidates) == 0 {
+		return PageTypeOther
+	}
+
+	topCandidate := candidates[0]
+
+	// 1. ページ構造の分析
+	// 見出し数をカウント
+	h1Elements := GetElementsByTagName(doc.Body, "h1")
+	h2Elements := GetElementsByTagName(doc.Body, "h2")
+	h3Elements := GetElementsByTagName(doc.Body, "h3")
+	headingCount := len(h1Elements) + len(h2Elements) + len(h3Elements)
+
+	// 画像数をカウント
+	imgElements := GetElementsByTagName(doc.Body, "img")
+	imageCount := len(imgElements)
+
+	// リンク数をカウント
+	aElements := GetElementsByTagName(doc.Body, "a")
+	linkCount := len(aElements)
+
+	// 記事リスト要素をカウント
+	articleElements := GetElementsByTagName(doc.Body, "article")
+	listItemElements := GetElementsByTagName(doc.Body, "li")
+
+	// カード要素をカウント
+	cardElements := []*dom.VElement{}
+	for _, child := range doc.Body.Children {
+		if childElem, ok := child.(*dom.VElement); ok {
+			className := strings.ToLower(childElem.ClassName())
+			if strings.Contains(className, "card") ||
+				strings.Contains(className, "item") ||
+				strings.Contains(className, "entry") {
+				cardElements = append(cardElements, childElem)
+			}
+		}
+	}
+
+	listElementCount := len(articleElements) + len(listItemElements) + len(cardElements)
+
+	// 2. トップページの特徴を検出
+	// - 多数の記事/カードリスト要素
+	// - 多数のリンク
+	// - 多数の画像
+	// - 見出しが少ない、または多すぎる
+	hasIndexPageCharacteristics :=
+		listElementCount > 10 || // 多数のリスト要素
+			(linkCount > 50 && imageCount > 20) || // 多数のリンクと画像
+			headingCount > 10 ||
+			headingCount == 0 // 見出しが多すぎるか、まったくない
+
+	if hasIndexPageCharacteristics {
+		// トップページの特徴が強い場合は OTHER
+		return PageTypeOther
+	}
+
+	// 3. セマンティックタグの確認 + テキスト長チェック
+	isSemanticTag := IsSemanticTag(topCandidate)
+
+	if isSemanticTag {
+		textLength := GetInnerText(topCandidate, false)
+		linkDensity := GetLinkDensity(topCandidate)
+
+		// セマンティックタグでも、テキスト長が短すぎる場合は OTHER
+		if len(textLength) >= charThreshold/2 && linkDensity <= 0.5 {
+			// 記事リスト要素が多い場合は OTHER
+			if listElementCount > 10 {
+				return PageTypeOther
+			}
+			return PageTypeArticle
+		}
+
+		// テキスト長が非常に短い場合は OTHER
+		if len(textLength) < 100 {
+			return PageTypeOther
+		}
+	}
+
+	// 4. テキスト長とリンク密度の確認
+	textLength := GetInnerText(topCandidate, false)
+	linkDensity := GetLinkDensity(topCandidate)
+
+	// 記事の特徴: 十分なテキスト長、低いリンク密度、適切な見出し数
+	if len(textLength) >= charThreshold &&
+		linkDensity <= 0.5 &&
+		headingCount >= 1 &&
+		headingCount <= 10 {
+		return PageTypeArticle
+	}
+
+	// 5. 候補のスコア差を確認（平衡性）
+	if len(candidates) >= 2 {
+		topScore := 0.0
+		if topCandidate.GetReadabilityData() != nil {
+			topScore = topCandidate.GetReadabilityData().ContentScore
+		}
+
+		secondScore := 0.0
+		if candidates[1].GetReadabilityData() != nil {
+			secondScore = candidates[1].GetReadabilityData().ContentScore
+		}
+
+		scoreRatio := 1.0
+		if topScore > 0 {
+			scoreRatio = secondScore / topScore
+		}
+
+		if scoreRatio > 0.8 {
+			// 候補が平衡している場合、リンク密度と全体のリンク数を確認
+			bodyTextLength := len(GetInnerText(doc.Body, false))
+			var bodyLinkDensity float64 = 0
+			if bodyTextLength > 0 {
+				bodyLinkDensity = float64(linkCount) / float64(bodyTextLength)
+			}
+
+			// リンク密度が高い場合は OTHER（リスト/インデックスページの可能性）
+			if bodyLinkDensity > 0.25 || linkDensity > 0.3 {
+				return PageTypeOther
+			}
+		}
+	}
+
+	// 6. 全体のリンク数と本文の比率を確認
+	bodyTextLength := len(GetInnerText(doc.Body, false))
+
+	// リンクが多く、本文が少ない場合は OTHER
+	if linkCount > 30 && bodyTextLength < int(float64(charThreshold)*1.5) {
+		return PageTypeOther
+	}
+
+	// 7. 最終判定
+	// ある程度のテキスト量があり、リンク密度が低い場合は ARTICLE
+	if len(textLength) >= 140 && linkDensity <= 0.5 {
+		// 記事リスト要素が多い場合は OTHER
+		if listElementCount > 10 {
+			return PageTypeOther
+		}
+		return PageTypeArticle
+	}
+
+	// それ以外の場合は OTHER
+	return PageTypeOther
+}
+
+// IsSignificantNode determines if a node is semantically significant.
+// This includes elements like header, footer, main, article, etc.
+// Significant nodes are important structural elements that help understand
+// the page's organization even when the main content extraction fails.
+//
+// Parameters:
+//   - node: The element to check
+//
+// Returns:
+//   - true if the node is semantically significant, false otherwise
+func IsSignificantNode(node *dom.VElement) bool {
+	// Check tag name
+	tagName := strings.ToLower(node.TagName)
+	if tagName == "header" || tagName == "footer" || tagName == "main" ||
+		tagName == "article" || tagName == "aside" || tagName == "nav" {
+		return true
+	}
+
+	// Check role attribute
+	role := strings.ToLower(GetAttribute(node, "role"))
+	if role == "banner" || role == "contentinfo" || role == "main" ||
+		role == "navigation" || role == "complementary" {
+		return true
+	}
+
+	// Check class and ID
+	className := strings.ToLower(node.ClassName())
+	id := strings.ToLower(node.ID())
+
+	// Common class/id patterns for significant elements
+	significantPatterns := []string{
+		"header", "footer", "main", "content", "article", "navigation",
+		"nav", "sidebar", "menu", "banner", "mainContent", "mainContainer",
+	}
+
+	for _, pattern := range significantPatterns {
+		if strings.Contains(className, pattern) || strings.Contains(id, pattern) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// IsSemanticTag checks if an element is a semantic tag or contains semantic tags.
+// Semantic tags include main, article, and elements with content-related classes/IDs.
+// These tags provide structural meaning to the content and are strong indicators
+// of meaningful content areas.
+//
+// Parameters:
+//   - element: The element to check
+//
+// Returns:
+//   - true if the element is or contains semantic tags, false otherwise
+func IsSemanticTag(element *dom.VElement) bool {
+	// Check if the element itself is a semantic tag
+	tagName := strings.ToLower(element.TagName)
+	if tagName == "main" || tagName == "article" {
+		return true
+	}
+
+	// Check class and ID for content indicators
+	className := strings.ToLower(element.ClassName())
+	id := strings.ToLower(element.ID())
+	if strings.Contains(className, "content") || strings.Contains(id, "content") {
+		return true
+	}
+
+	// Check if any child elements are semantic tags
+	for _, child := range element.Children {
+		if childElem, ok := child.(*dom.VElement); ok {
+			childTagName := strings.ToLower(childElem.TagName)
+			if childTagName == "main" || childTagName == "article" {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// GetExpectedPageTypeByUrl determines the expected page type based on URL patterns.
+// This is a helper function that can be used before full page analysis to get
+// a preliminary classification based solely on URL patterns.
+//
+// Parameters:
+//   - url: The URL of the page to analyze
+//
+// Returns:
+//   - PageType: Either PageTypeArticle or PageTypeOther based on URL patterns
+func GetExpectedPageTypeByUrl(url string) PageType {
+	// URL-pattern classification: article-like URLs get ARTICLE, everything
+	// else OTHER.
+	if strings.Contains(url, "/articles/") {
+		return PageTypeArticle
+	}
+
+	// Paths at least three levels deep (three slashes after the host).
+	if threeDepthPattern.MatchString(url) {
+		return PageTypeArticle
+	}
+
+	// A trailing segment that looks like a hash, sequence number or UUID is
+	// likely an article ID.
+	urlParts := strings.Split(url, "/")
+	lastPart := urlParts[len(urlParts)-1]
+
+	// Strip a trailing extension such as ".html".
+	lastPartWithoutExt := strings.Split(lastPart, ".")[0]
+
+	// Digits only, or alphanumerics with at least one digit and five or more
+	// characters, look like an article ID.
+	if digitOnlyPattern.MatchString(lastPartWithoutExt) || // digits only
+		(alphaNumericPattern.MatchString(lastPartWithoutExt) && // alphanumeric only
+			hasDigitPattern.MatchString(lastPartWithoutExt) && // at least one digit
+			len(lastPartWithoutExt) >= 5) { // five or more characters
+		return PageTypeArticle
+	}
+
+	// Top-level pages, user pages, etc.
+	return PageTypeOther
+}
+
+// AnalyzeUrlPattern analyzes the pattern of the URL's last part.
+// This is a helper function for debugging and understanding URL patterns.
+// It categorizes the last part of a URL into patterns like "numeric only",
+// "alphanumeric", etc.
+//
+// Parameters:
+//   - url: The URL to analyze
+//
+// Returns:
+//   - A string describing the pattern of the URL's last part
+func AnalyzeUrlPattern(url string) string {
+	urlParts := strings.Split(url, "/")
+	lastPart := urlParts[len(urlParts)-1]
+
+	// Strip a trailing extension such as ".html".
+	lastPartWithoutExt := strings.Split(lastPart, ".")[0]
+
+	if lastPartWithoutExt == "" {
+		return "no trailing segment"
+	}
+
+	if digitOnlyPattern.MatchString(lastPartWithoutExt) {
+		return "digits only (" + lastPartWithoutExt + ")"
+	}
+
+	if alphaNumericPattern.MatchString(lastPartWithoutExt) && hasDigitPattern.MatchString(lastPartWithoutExt) {
+		return "mixed alphanumeric (" + lastPartWithoutExt + ")"
+	}
+
+	if alphaOnlyPattern.MatchString(lastPartWithoutExt) {
+		return "letters only (" + lastPartWithoutExt + ")"
+	}
+
+	return "other (" + lastPartWithoutExt + ")"
+}
+
+// List of semantic tags to remove (lowercase)
+var tagsToRemove = []string{
+	"aside",    // Supplementary information not directly related to the main content, like sidebars
+	"nav",      // Navigation menus
+	"header",   // Page headers
+	"footer",   // Page footers
+	"script",   // JavaScript
+	"style",    // CSS
+	"noscript", // Alternative content for when JavaScript is disabled
+	"iframe",   // Embedded frames (e.g., ads, social media widgets)
+	"form",     // Form elements (e.g., login forms)
+	"button",   // Button elements
+	"object",   // Embedded objects
+	"embed",    // Embedded content
+	"applet",   // Old embedded Java applets
+	"map",      // Image maps
+	"dialog",   // Dialog boxes
+	// "audio",  // Audio players
+	// "video",  // Video players
+	// Excluded because they might be necessary for the main content
+	// "figure",  // Figures (with captions)
+	// "canvas",  // Canvas elements
+	// "details", // Collapsible details information
+}
+
+// Patterns for class names or ID names likely indicating ads
+var adPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)ad-`),
+	regexp.MustCompile(`(?i)^ad$`),
+	regexp.MustCompile(`(?i)^ads$`),
+	regexp.MustCompile(`(?i)advert`),
+	regexp.MustCompile(`(?i)banner`),
+	regexp.MustCompile(`(?i)sponsor`),
+	regexp.MustCompile(`(?i)promo`),
+	regexp.MustCompile(`(?i)google-ad`),
+	regexp.MustCompile(`(?i)adsense`),
+	regexp.MustCompile(`(?i)doubleclick`),
+	regexp.MustCompile(`(?i)amazon`),
+	regexp.MustCompile(`(?i)affiliate`),
+	regexp.MustCompile(`(?i)commercial`),
+	regexp.MustCompile(`(?i)paid`),
+	regexp.MustCompile(`(?i)shopping`),
+	regexp.MustCompile(`(?i)recommendation`),
+}
+
+// PreprocessDocument removes noise elements from the document.
+// This includes removing semantic tags, unnecessary tags, and ad elements.
+// Preprocessing is an important step to clean up the document before content extraction.
+//
+// Parameters:
+//   - doc: The parsed HTML document to preprocess
+//
+// Returns:
+//   - The same document after preprocessing (for method chaining)
+func PreprocessDocument(doc *dom.VDocument) *dom.VDocument {
+	// 1. Remove semantic tags and unnecessary tags
+	removeUnwantedTags(doc)
+
+	// 2. Remove ad elements
+	removeAds(doc)
+
+	return doc
+}
+
+// removeUnwantedTags removes unwanted tags from the document.
+// This removes elements that are unlikely to contain main content, such as
+// navigation, scripts, styles, and other non-content elements.
+//
+// Parameters:
+//   - doc: The document to process
+func removeUnwantedTags(doc *dom.VDocument) {
+	for _, tagName := range tagsToRemove {
+		elements := dom.GetElementsByTagName(doc.DocumentElement, tagName)
+
+		// Remove elements from their parent
+		for _, element := range elements {
+			if parent := element.Parent(); parent != nil {
+				for i, child := range parent.Children {
+					if child == element {
+						parent.Children = append(parent.Children[:i], parent.Children[i+1:]...)
+						break
+					}
+				}
+			}
+		}
+	}
+}
+
+// removeAds removes ad elements from the document.
+// This identifies and removes elements that are likely to be advertisements
+// based on class names, IDs, and other attributes.
+//
+// Parameters:
+//   - doc: The document to process
+func removeAds(doc *dom.VDocument) {
+	// Get all elements under body
+	allElements := dom.GetElementsByTagName(doc.Body, "*")
+
+	// Remove elements that seem to be ads
+	for _, element := range allElements {
+		if isLikelyAd(element) && element.Parent() != nil {
+			parent := element.Parent()
+			for i, child := range parent.Children {
+				if child == element {
+					parent.Children = append(parent.Children[:i], parent.Children[i+1:]...)
+					break
+				}
+			}
+		}
+	}
+}
+
+// isLikelyAd determines if an element is likely an ad.
+// It checks various properties of an element to determine if it's likely
+// to be an advertisement, including class names, IDs, and attributes.
+//
+// Parameters:
+//   - element: The element to check
+//
+// Returns:
+//   - true if the element is likely an advertisement, false otherwise
+func isLikelyAd(element *dom.VElement) bool {
+	// Check class name and ID
+	className := element.ClassName()
+	id := element.ID()
+	combinedString := className + " " + id
+
+	// Check if it matches ad patterns
+	for _, pattern := range adPatterns {
+		if pattern.MatchString(combinedString) {
+			return true
+		}
+	}
+
+	// Check ad-related attributes
+	if element.GetAttribute("role") == "advertisement" ||
+		element.HasAttribute("data-ad") ||
+		element.HasAttribute("data-ad-client") ||
+		element.HasAttribute("data-ad-slot") {
+		return true
+	}
+
+	return false
 }

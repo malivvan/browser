@@ -1,3 +1,7 @@
+// Package readability provides functionality to extract readable content from HTML documents.
+// It implements an algorithm similar to Mozilla's Readability.js to identify and extract
+// the main content from web pages, removing clutter, navigation, ads, and other non-content elements.
+
 package readability
 
 import (
@@ -447,4 +451,109 @@ func classWeightHint(class string) float64 {
 		}
 	}
 	return score
+}
+
+// PageType represents the type of a page (article, other, etc.)
+// This is used to classify pages based on their content structure and characteristics.
+type PageType string
+
+const (
+	// PageTypeArticle represents a standard article page
+	PageTypeArticle PageType = "article"
+	// PageTypeOther represents any page that is not a standard article (e.g., index, list, error)
+	PageTypeOther PageType = "other"
+	// Future types like INDEX, LIST, ERROR can be added here
+)
+
+// ReadabilityOptions contains configuration options for the readability extraction process.
+// These options control various aspects of the content extraction algorithm, such as
+// thresholds, candidate selection, and output format.
+type ReadabilityOptions struct {
+	// CharThreshold is the minimum number of characters an article must have
+	CharThreshold int
+	// NbTopCandidates is the number of top candidates to consider
+	NbTopCandidates int
+	// GenerateAriaTree indicates whether to generate ARIA tree representation
+	GenerateAriaTree bool
+	// ForcedPageType allows forcing a specific page type classification
+	ForcedPageType PageType
+	// Parser is a custom HTML parser function (not used in the Go implementation as we use golang.org/x/net/html)
+	// This is kept as a placeholder to match the TypeScript API
+	// Parser func(string) (*dom.VDocument, error)
+}
+
+// DefaultOptions returns a ReadabilityOptions struct with default values.
+// This provides a convenient way to get a pre-configured options object
+// with reasonable defaults for most extraction scenarios.
+//
+// Returns:
+//   - A ReadabilityOptions struct initialized with default values
+func DefaultOptions() ReadabilityOptions {
+	return ReadabilityOptions{
+		CharThreshold:    500,   // Default minimum character threshold
+		NbTopCandidates:  5,     // Default number of top candidates
+		GenerateAriaTree: false, // By default, don't generate ARIA tree
+	}
+}
+
+// ReadabilityArticle represents the result of a readability extraction.
+// It contains the extracted content, metadata, and structural information about the page.
+type ReadabilityArticle struct {
+	Title     string        // Extracted title
+	Byline    string        // Extracted byline/author information
+	Root      *dom.VElement // Main content root element (if score threshold is met)
+	NodeCount int           // Total number of nodes
+	PageType  PageType      // Classification of page type
+
+	// Structural elements (set when PageType is ARTICLE but Root is nil)
+	Header                *dom.VElement   // Page header element, if identified
+	Footer                *dom.VElement   // Page footer element, if identified
+	OtherSignificantNodes []*dom.VElement // Other semantically significant nodes
+
+	// Fallback when article extraction fails
+	AriaTree *AriaTree // ARIA tree representation
+}
+
+// ArticleContent represents the content of an article page.
+// This is a simplified view of ReadabilityArticle focused on article-specific content.
+type ArticleContent struct {
+	Title  string        // Extracted title
+	Byline string        // Extracted byline/author
+	Root   *dom.VElement // Main content root element
+}
+
+// OtherContent represents the content of a non-article page.
+// This is used for pages that don't fit the article pattern, such as index pages,
+// landing pages, or other non-article content.
+type OtherContent struct {
+	Title                 string          // Extracted title
+	Header                *dom.VElement   // Page header, if identified
+	Footer                *dom.VElement   // Page footer, if identified
+	OtherSignificantNodes []*dom.VElement // Other semantically significant nodes
+	AriaTree              *AriaTree       // ARIA tree representation
+}
+
+// GetContentByPageType returns the appropriate content structure based on page type.
+// It returns either ArticleContent or OtherContent depending on the page type.
+// This allows consumers to handle different page types with type-specific structures.
+//
+// Returns:
+//   - ArticleContent if the page is classified as an article
+//   - OtherContent if the page is classified as any other type
+func (r *ReadabilityArticle) GetContentByPageType() interface{} {
+	if r.PageType == PageTypeArticle {
+		return ArticleContent{
+			Title:  r.Title,
+			Byline: r.Byline,
+			Root:   r.Root,
+		}
+	} else {
+		return OtherContent{
+			Title:                 r.Title,
+			Header:                r.Header,
+			Footer:                r.Footer,
+			OtherSignificantNodes: r.OtherSignificantNodes,
+			AriaTree:              r.AriaTree,
+		}
+	}
 }

@@ -186,7 +186,7 @@ sha256sum /tmp/tinybrowser-rebuild.wasm
 
 ## How this module embeds it
 
-- `wasm.go`: `//go:embed tinybrowser.wasm` into `var wasm []byte`, plus
+- `engine.go`: `//go:embed tinybrowser.wasm` into `var wasm []byte`, plus
   one process-wide wazy compilation cache — a file-backed cache under the user
   cache directory (`os.UserCacheDir()` + `malivvan-browser/wazy`, via
   `wazy.NewCompilationCacheWithDir`) with an in-memory `wazy.NewCompilationCache()`
@@ -199,7 +199,7 @@ sha256sum /tmp/tinybrowser-rebuild.wasm
   implements `tinybrowser:browser/host@0.9.0` imports on top of wazy.
 - `LICENSE-TINYBROWSER` (upstream MIT) and `THIRD_PARTY_NOTICES.md` (component
   and dependency notices) cover attribution for the engine;
-  `transport_internal_test.go` asserts the engine's
+  `internal_test.go` asserts the engine's
   `tinybrowser/0.0.17` User-Agent.
 
 Replacing the artifact means replacing `tinybrowser.wasm` with a new
@@ -217,7 +217,7 @@ were observed live and are fixed in the Go layer; the WASM
 component itself was not rebuilt (see "Build attempt result" above — the pinned
 nightly toolchain and `wasm32-wasip2` target are not provisioned here).
 
-### Click resolution and hit-testing (`page_ops.go`)
+### Click resolution and hit-testing (`page.go`)
 
 - A hit-test point covered by the target's own descendant (a Material ripple
   div inside a button) is **not** an overlay. `hitNodeIsTargetOrDescendant`
@@ -234,7 +234,7 @@ nightly toolchain and `wasm32-wasip2` target are not provisioned here).
   `browser_type`, `browser_fill`, `browser_select`, scroll targets and snapshot
   targets alike.
 
-### Snapshot fidelity after SPA transitions (`snapshots.go`)
+### Snapshot fidelity after SPA transitions (`snapshot.go`)
 
 - When the document URL or title changed since the last snapshot, the next
   snapshot rebuilds the **full** tree instead of returning a delta. Soft step
@@ -250,7 +250,7 @@ nightly toolchain and `wasm32-wasip2` target are not provisioned here).
   subtree is elided even when an ancestor branch changed. A repeat-count change
   changes the hash and is re-emitted.
 
-### Token compaction (`snapshot_compact.go`, `snapshots.go`, toolkit)
+### Token compaction (`snapshot.go`, toolkit)
 
 Snapshots default to **compact** rendering; `browser_snapshot` accepts
 `verbose: true` (and `SnapshotOptions.Verbose`) to restore the old full tree.
@@ -266,12 +266,12 @@ Compact mode:
 - keeps every actionable element's ref and label (interactive subtrees are
   never collapsed or deduped).
 
-The offline regression fixture in `snapshot_compact_test.go` asserts a
+The offline regression fixture in `snapshot_test.go` asserts a
 signup-sized page (12 fields, 3 buttons, navigation, 120 repeated paragraphs,
 a long paragraph and a duplicated live region) stays under ~2k tokens while
 retaining every actionable ref.
 
-### Anti-bot surface coherence (`stealth.go`, `manager.go`)
+### Anti-bot surface coherence (`transport.go`, `manager.go`)
 
 Google's v3 sign-in can answer "This browser or app may not be secure" when JS
 environment probes disagree with the HTTP identity. The engine owns
@@ -289,7 +289,7 @@ environment probes disagree with the HTTP identity. The engine owns
   otherwise), and fills `navigator.userAgentData.brands`/high-entropy hints
   when the engine's custom-UA identity leaves them empty.
 
-`stealth_test.go` mounts a fixture page and asserts the coherent surface
+`page_test.go` mounts a fixture page and asserts the coherent surface
 (webdriver false/absent, Chrome object, plugins/mimeTypes, languages,
 permissions, vendor, UA/platform agreement, userAgentData brands). The
 engine-level `navigator.js`/`window.js` sources under
@@ -300,7 +300,7 @@ today). Other low-entropy hints remain open: `navigator.hardwareConcurrency`
 reports `1`, `navigator.deviceMemory` is absent, and the engine's canvas/WebGL
 surface is minimal; these were not changed in this pass.
 
-### reCAPTCHA Enterprise sanity (`recaptcha_enterprise_test.go`)
+### reCAPTCHA Enterprise sanity (`engine_test.go`)
 
 Suspected root cause of the final account-creation failure: the grecaptcha
 enterprise anchor iframe rendered, but token issuance could not be confirmed.
@@ -317,7 +317,7 @@ promise path is the first suspect; if it passes while live fails, investigate
 the enterprise `execute` request/response and site key/origin before blaming
 the engine.
 
-### Network robustness and observability (`netlog.go`, `url.go`, `engine.go`)
+### Network robustness and observability (`engine.go`, `client.go`)
 
 - One batchexecute XHR failed with HTTP status 0 ("Error converting from js
   'dial' into type 'network error'"). Every host exchange is now recorded in a
@@ -328,7 +328,7 @@ the engine.
   (DNS/connect/TLS failures; not timeout/limit/cancel and never POST). The
   retry count appears in the log entry.
 
-### Memory hygiene (`manager.go`, `page_ops.go`, `evaluate.go`)
+### Memory hygiene (`manager.go`, `page.go`)
 
 After many navigations in one session, a page load produced an empty document
 and evaluate calls failed with "script: Allocation failed while creating

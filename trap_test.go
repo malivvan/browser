@@ -2,12 +2,159 @@ package browser_test
 
 import (
 	"bytes"
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	browser "github.com/malivvan/browser"
+	"github.com/malivvan/browser/bindings"
 )
+
+// renderHTMLReplay serves body locally and loads it in a fresh engine session.
+// It reports whether the engine trapped ("unreachable"/"wasm trap") and any
+// other error. A trap kills the session, so every call opens its own.
+func renderHTMLReplay(t *testing.T, body []byte, timeout time.Duration) (trapped bool, out string, err error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(body)
+	}))
+	defer server.Close()
+	u, perr := url.Parse(server.URL)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	session, err := (browser.Client{AnyHost: true}).Open(ctx, u.Hostname())
+	if err != nil {
+		return false, "", fmt.Errorf("open: %w", err)
+	}
+	defer func() { _ = session.Close(context.Background()) }()
+	tab, err := bindings.Unwrap(session.NewTab(ctx, "about:blank", ""))
+	if err != nil {
+		return false, "", fmt.Errorf("newtab: %w", err)
+	}
+	if _, err := bindings.Unwrap(tab.Goto(ctx, server.URL+"/")); err != nil {
+		if strings.Contains(err.Error(), "unreachable") || strings.Contains(err.Error(), "wasm trap") {
+			return true, "", err
+		}
+		return false, "", fmt.Errorf("goto: %w", err)
+	}
+	if _, err := session.WaitFor(ctx, tab, 50*time.Millisecond); err != nil {
+		if strings.Contains(err.Error(), "unreachable") || strings.Contains(err.Error(), "wasm trap") {
+			return true, "", err
+		}
+		// Other wait errors (e.g. timeout) are not traps.
+		return false, "", fmt.Errorf("wait: %w", err)
+	}
+	text, err := bindings.Unwrap(tab.Text(ctx))
+	if err != nil {
+		if strings.Contains(err.Error(), "unreachable") || strings.Contains(err.Error(), "wasm trap") {
+			return true, "", err
+		}
+		return false, "", fmt.Errorf("text: %w", err)
+	}
+	return false, text, nil
+}
+
+// TestSignupTrapBisect serves real byte prefixes of /tmp/signup_engine.html and
+// reports which prefix first traps complete-fetch. Sizes come from
+// EIDOS_BISECT_SIZES (comma-separated bytes) or the default ladder.
+func TestSignupTrapBisect(t *testing.T) {
+	if os.Getenv("EIDOS_LIVE_TESTS") == "" {
+		t.Skip("live engine test; set EIDOS_LIVE_TESTS=1 to run")
+	}
+	raw, err := os.ReadFile("/tmp/signup_engine.html")
+	if err != nil {
+		t.Skipf("no captured page: %v", err)
+	}
+	var sizes []int
+	if spec := strings.TrimSpace(os.Getenv("EIDOS_BISECT_SIZES")); spec != "" {
+		for _, part := range strings.Split(spec, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			n, err := strconv.Atoi(part)
+			if err != nil {
+				t.Fatalf("bad size %q: %v", part, err)
+			}
+			sizes = append(sizes, n)
+		}
+	} else {
+		sizes = []int{768 << 10, 896 << 10, 960 << 10, 1024 << 10, len(raw)}
+	}
+	for _, n := range sizes {
+		if n > len(raw) {
+			n = len(raw)
+		}
+		body := raw[:n]
+		t.Run(fmt.Sprintf("prefix_%d", n), func(t *testing.T) {
+			start := time.Now()
+			trapped, text, err := renderHTMLReplay(t, body, 45*time.Second)
+			elapsed := time.Since(start).Round(time.Millisecond)
+			switch {
+			case trapped:
+				t.Logf("PREFIX %d TRAP after %s: %v", n, elapsed, err)
+			case err != nil:
+				t.Logf("PREFIX %d ERROR after %s: %v", n, elapsed, err)
+			default:
+				t.Logf("PREFIX %d OK after %s (text %d chars)", n, elapsed, len(text))
+			}
+		})
+	}
+}
+
+// TestSignupTrapMinimalRepro is the deterministic regression test for the
+// complete-fetch memory-allocation trap seen on the Google SignUp page
+// (/tmp/signup_engine.html). It needs no network and no captured file: the
+// minimal repro is a single <style> element carrying ~910 KB of valid CSS.
+//
+// Why this traps today: the engine streams a response body to the renderer in
+// MAX_BODY_CHUNK_BYTES (256 KiB) chunks (crates/browser/src/wire/mod.rs,
+// link.rs ResponseWriter::write). Each chunk feeds the HTML parser; every
+// in-<style> text append makes blitz-dom re-parse the whole accumulated
+// stylesheet (DocumentMutator::append_text_to_node -> maybe_record_node ->
+// process_style_element -> Stylesheet::from_str), and
+// BaseDocument::add_stylesheet_for_node keeps every previous Stylesheet alive
+// in cssom_sheets. Four chunks of a ~900 KB stylesheet therefore retain several
+// parsed copies of it, exhausting the wasm linear memory; the next allocation
+// fails with "memory allocation of ... bytes failed" and Rust aborts with a
+// wasm `unreachable` trap inside complete-fetch.
+//
+// This test asserts the engine does NOT trap (and renders the marker); it fails
+// on the current engine and passes after the chunk-reparse/retention leak is
+// fixed.
+func TestSignupTrapMinimalRepro(t *testing.T) {
+	if os.Getenv("EIDOS_LIVE_TESTS") == "" {
+		t.Skip("live engine test; set EIDOS_LIVE_TESTS=1 to run")
+	}
+	const css = ".z0{margin:0}" // 13 bytes
+	// 70,000 rules = 910,000 bytes of valid CSS; with the surrounding document
+	// the response body is > 3 * 256 KiB, so it arrives in four chunks.
+	html := "<!doctype html><html><head><meta charset=\"utf-8\"><title>t</title><style>" +
+		strings.Repeat(css, 70000) +
+		"</style></head><body><p id=m>MARKER-OK</p></body></html>"
+	trapped, text, err := renderHTMLReplay(t, []byte(html), 45*time.Second)
+	if trapped {
+		t.Fatalf("engine trapped on minimal CSS repro (want render): %v", err)
+	}
+	if err != nil {
+		t.Fatalf("render minimal CSS repro: %v", err)
+	}
+	if !strings.Contains(text, "MARKER-OK") {
+		t.Fatalf("marker missing after render: %.120q", text)
+	}
+	t.Logf("minimal CSS repro rendered fine (%d bytes HTML, text %d chars)", len(html), len(text))
+}
 
 func repeatByte(b string, n int) string {
 	return strings.Repeat(b, n)

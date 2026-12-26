@@ -3,6 +3,7 @@ package browser
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,11 +11,14 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
+	"io"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	browser "github.com/malivvan/browser/bindings"
 	"github.com/malivvan/browser/extract"
@@ -1187,5 +1191,750 @@ func (p *Page) FillSecret(ctx context.Context, target, value string) (string, er
 			p.secretNodes[handle.Node] = true
 		}
 		return p.thenLocked(ctx)
+	})
+}
+
+// evaluateWait bounds how long Evaluate waits for an answer. The engine gives a promise 30 seconds itself.
+const evaluateWait = 40 * time.Second
+
+// Size caps for evaluation results. A page script can otherwise return a result
+// large enough to exhaust the wasm JS heap ("Allocation failed while creating
+// object"), killing the call and the session. The JS wrapper caps before the
+// value crosses the engine boundary; these Go limits are the last line.
+const (
+	maxEvaluateResultChars = 64 * 1024
+	maxEvaluateResultBytes = 256 * 1024
+)
+
+// boundedEvaluateScript wraps an expression or function so its result is
+// evaluated (awaiting promises) and size-limited inside the page. asJSON makes
+// the wrapper return JSON text (null for undefined) matching EvaluateJSON.
+func boundedEvaluateScript(expression string, asJSON bool) string {
+	capLit := strconv.Itoa(maxEvaluateResultChars)
+	if asJSON {
+		return `(async () => {
+			const cap = ` + capLit + `;
+			let v = (` + expression + `);
+			if (typeof v === "function") v = v();
+			v = await v;
+			if (v === undefined) return "null";
+			if (typeof v === "number" && !Number.isFinite(v)) return JSON.stringify(String(v));
+			if (typeof v === "bigint") return JSON.stringify(String(v));
+			const clip = (k, x) => typeof x === "string" && x.length > cap ? x.slice(0, cap) + "\n…[truncated " + String(x.length - cap) + " chars]" : x;
+			let s;
+			try { s = JSON.stringify(v, clip); } catch (_) { s = JSON.stringify(String(v)); }
+			if (typeof s !== "string") return "null";
+			if (s.length > ` + strconv.Itoa(maxEvaluateResultBytes) + `) return JSON.stringify({ truncated: true, originalLength: s.length, preview: s.slice(0, Math.min(4096, cap)) });
+			return s;
+		})()`
+	}
+	return `(async () => {
+		const cap = ` + capLit + `;
+		const clip = s => s.length > cap ? s.slice(0, cap) + "\n…[truncated " + String(s.length - cap) + " chars]" : s;
+		let v = (` + expression + `);
+		if (typeof v === "function") v = v();
+		v = await v;
+		if (typeof v === "string") return clip(v);
+		if (v === undefined) return undefined;
+		if (typeof v === "number" && !Number.isFinite(v)) return String(v);
+		if (typeof v === "bigint") return String(v);
+		if (v === null) return "null";
+		const clipValue = (k, x) => typeof x === "string" && x.length > cap ? x.slice(0, cap) + "\n…[truncated " + String(x.length - cap) + " chars]" : x;
+		try {
+			const s = JSON.stringify(v, clipValue);
+			if (typeof s === "string") return clip(s);
+		} catch (_) {}
+		return clip(String(v));
+	})()`
+}
+
+// truncateEvaluateText caps a Go-side evaluate result without splitting a UTF-8
+// rune and appends a marker naming how many bytes were dropped.
+func truncateEvaluateText(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut] + "\n…[truncated " + strconv.Itoa(len(text)-cut) + " bytes]"
+}
+
+// Evaluate runs source in the main frame of a tab from this session and returns its value: a string as it is,
+// anything else as JSON, and a promise's value once it settles, advancing the tab meanwhile as Wait does. A throw
+// or a rejection is the error. A promise that has not settled after 30 seconds is an error too.
+//
+// It is the Chrome DevTools Protocol's Runtime.evaluate, which the engine serves, so a page's Content Security
+// Policy does not apply to it. [browser.Tab.Eval] answers at once, with the value coerced to a string and a
+// promise as "[object Promise]".
+func (s *Session) Evaluate(ctx context.Context, tab browser.Tab, source string) (string, error) {
+	value, err := s.evaluate(ctx, tab, source)
+	if err != nil {
+		return "", err
+	}
+	var text string
+	switch {
+	case value.Type == "string" && json.Unmarshal(value.Value, &text) == nil:
+		return truncateEvaluateText(text, maxEvaluateResultBytes), nil
+	case value.UnserializableValue != "":
+		return truncateEvaluateText(value.UnserializableValue, maxEvaluateResultBytes), nil
+	case len(value.Value) > 0:
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, value.Value); err != nil {
+			return "", err
+		}
+		return truncateEvaluateText(compact.String(), maxEvaluateResultBytes), nil
+	case value.Description != "":
+		return truncateEvaluateText(value.Description, maxEvaluateResultBytes), nil
+	}
+	return value.Type, nil
+}
+
+// EvaluateJSON is Evaluate's value as the DevTools protocol gives it, JSON: null for undefined, and as a string a
+// number JSON cannot spell (NaN, Infinity, a BigInt) or the description of a value JSON cannot hold,
+// such as a function.
+func (s *Session) EvaluateJSON(ctx context.Context, tab browser.Tab, source string) (json.RawMessage, error) {
+	value, err := s.evaluate(ctx, tab, source)
+	switch {
+	case err != nil:
+		return nil, err
+	case len(value.Value) > 0:
+		if len(value.Value) > maxEvaluateResultBytes {
+			return marshalTruncatedJSON(value.Value), nil
+		}
+		return value.Value, nil
+	case value.UnserializableValue != "":
+		return json.Marshal(value.UnserializableValue)
+	case value.Description != "":
+		return json.Marshal(truncateEvaluateText(value.Description, maxEvaluateResultBytes))
+	}
+	return json.RawMessage("null"), nil
+}
+
+func marshalTruncatedJSON(raw json.RawMessage) json.RawMessage {
+	preview := raw
+	if len(preview) > 4096 {
+		preview = preview[:4096]
+	}
+	encoded, _ := json.Marshal(map[string]any{
+		"truncated":      true,
+		"originalLength": len(raw),
+		"preview":        truncateEvaluateText(string(preview), 4096),
+	})
+	return encoded
+}
+
+// remoteObject is the DevTools protocol's Runtime.RemoteObject, as far as Evaluate reads it.
+type remoteObject struct {
+	Type, Description, UnserializableValue string
+	Value                                  json.RawMessage
+}
+
+func (s *Session) evaluate(ctx context.Context, tab browser.Tab, source string) (remoteObject, error) {
+	if !s.Owns(tab) {
+		return remoteObject{}, errors.New("TinyBrowser: tab belongs to a different session")
+	}
+	target, err := tab.Owner(ctx)
+	if err != nil {
+		return remoteObject{}, err
+	}
+	devtools, err := browser.Unwrap(s.NewCdpSession(ctx, &target))
+	if err != nil {
+		return remoteObject{}, err
+	}
+	defer devtools.Drop(context.WithoutCancel(ctx))
+	call, _ := json.Marshal(map[string]any{"id": 1, "method": "Runtime.evaluate", "params": map[string]any{
+		"expression": source, "awaitPromise": true, "returnByValue": true,
+	}})
+	if _, err := browser.Unwrap(devtools.HandleMessage(ctx, string(call))); err != nil {
+		return remoteObject{}, err
+	}
+	until := time.Now().Add(evaluateWait)
+	for {
+		if _, err := s.WaitFor(ctx, tab, 100*time.Millisecond); err != nil {
+			return remoteObject{}, err
+		}
+		if _, err := devtools.Step(ctx); err != nil {
+			return remoteObject{}, err
+		}
+		messages, err := devtools.TakeOutbound(ctx)
+		if err != nil {
+			return remoteObject{}, err
+		}
+		for _, message := range messages {
+			var reply struct {
+				ID     int
+				Error  *struct{ Message string }
+				Result struct {
+					Result           remoteObject
+					ExceptionDetails *struct{ Text string }
+				}
+			}
+			// The connection also sends events, which have no id.
+			if json.Unmarshal([]byte(message), &reply) != nil || reply.ID != 1 {
+				continue
+			}
+			if reply.Error != nil {
+				return remoteObject{}, errors.New("TinyBrowser: " + reply.Error.Message)
+			}
+			if thrown := reply.Result.ExceptionDetails; thrown != nil {
+				// The message, without the stack the engine puts after it.
+				message, _, _ := strings.Cut(thrown.Text, " |")
+				return remoteObject{}, errors.New(strings.TrimSpace(message))
+			}
+			return reply.Result.Result, nil
+		}
+		if !time.Now().Before(until) {
+			return remoteObject{}, fmt.Errorf("TinyBrowser: no answer to the evaluation within %s", evaluateWait)
+		}
+	}
+}
+
+// CaptchaImage is one captured captcha image (or canvas/region) from the page,
+// ready for an image-solving captcha provider.
+type CaptchaImage struct {
+	Base64    string  `json:"base64"`
+	MIMEType  string  `json:"mimeType"`
+	Src       string  `json:"src,omitempty"`
+	Width     float64 `json:"width"`
+	Height    float64 `json:"height"`
+	BoxX      float64 `json:"boxX"`
+	BoxY      float64 `json:"boxY"`
+	BoxWidth  float64 `json:"boxWidth"`
+	BoxHeight float64 `json:"boxHeight"`
+}
+
+type captchaImageCandidate struct {
+	Tag           string  `json:"tag"`
+	Src           string  `json:"src"`
+	DataURL       string  `json:"dataUrl"`
+	NaturalWidth  float64 `json:"naturalWidth"`
+	NaturalHeight float64 `json:"naturalHeight"`
+	X             float64 `json:"x"`
+	Y             float64 `json:"y"`
+	Width         float64 `json:"width"`
+	Height        float64 `json:"height"`
+}
+
+const (
+	maxCaptchaImages      = 16
+	maxCaptchaImageBytes  = 8 << 20
+	captchaImageFetchTime = 10 * time.Second
+)
+
+// CaptchaImages captures the captcha image(s) on the current page for solving.
+// With an empty selector it prefers a captcha-hinted image/canvas (id, class,
+// alt, name, src or aria-label mentioning captcha/verify/challenge/code) and
+// falls back to the largest visible image/canvas so an unusual image captcha is
+// still reachable. Each image is taken from a data URL, fetched through the
+// browser transport, or cropped from the rendered viewport when cross-origin
+// pixels cannot be read. It never re-navigates or mutates the page.
+func (p *Page) CaptchaImages(ctx context.Context, selector string) ([]CaptchaImage, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return RecoverValue(func() ([]CaptchaImage, error) {
+		tab, err := p.tabLocked()
+		if err != nil {
+			return nil, err
+		}
+		encodedSelector, _ := json.Marshal(strings.TrimSpace(selector))
+		script := `(() => {
+			const selector = ` + string(encodedSelector) + `;
+			const hints = /(captcha|securimage|kaptcha|verify[^a-z]*(image|code)|challenge[^a-z]*image|image[^a-z]*code|security[^a-z]*code)/i;
+			const visible = (el) => {
+				const r = el.getBoundingClientRect();
+				return r.width >= 16 && r.height >= 12 && r.right > 0 && r.bottom > 0;
+			};
+			const pick = (root) => {
+				if (!root) return null;
+				const tag = (root.tagName || '').toUpperCase();
+				if (tag === 'IMG' || tag === 'CANVAS') return root;
+				return root.querySelector ? root.querySelector('img,canvas') : null;
+			};
+			let roots = [];
+			if (selector) {
+				roots = [...document.querySelectorAll(selector)].map(pick).filter(Boolean);
+			} else {
+				const all = [...document.querySelectorAll('img,canvas')].filter(visible);
+				const hinted = all.filter((el) => hints.test([
+					el.id || '', el.className || '', el.getAttribute('alt') || '',
+					el.getAttribute('name') || '', el.getAttribute('src') || '',
+					el.getAttribute('aria-label') || ''
+				].join(' ')));
+				if (hinted.length > 0) {
+					roots = hinted;
+				} else if (all.length > 0) {
+					all.sort((a, b) => {
+						const ra = a.getBoundingClientRect();
+						const rb = b.getBoundingClientRect();
+						return rb.width * rb.height - ra.width * ra.height;
+					});
+					roots = [all[0]];
+				}
+			}
+			const seen = new Set();
+			const unique = roots.filter((el) => {
+				if (!el || seen.has(el)) return false;
+				seen.add(el);
+				return true;
+			}).slice(0, ` + fmt.Sprintf("%d", maxCaptchaImages) + `);
+			return JSON.stringify(unique.map((el) => {
+				const r = el.getBoundingClientRect();
+				const tag = (el.tagName || '').toLowerCase();
+				let src = '';
+				if (tag === 'img') src = el.currentSrc || el.src || '';
+				let dataUrl = '';
+				if (tag === 'canvas') {
+					try { dataUrl = el.toDataURL('image/png'); } catch (_) {}
+				} else if (tag === 'img') {
+					try {
+						const w = el.naturalWidth || Math.max(1, Math.round(r.width));
+						const h = el.naturalHeight || Math.max(1, Math.round(r.height));
+						const c = document.createElement('canvas');
+						c.width = w; c.height = h;
+						c.getContext('2d').drawImage(el, 0, 0);
+						dataUrl = c.toDataURL('image/png');
+					} catch (_) {}
+				}
+				return {
+					tag, src, dataUrl,
+					naturalWidth: el.naturalWidth || el.width || 0,
+					naturalHeight: el.naturalHeight || el.height || 0,
+					x: r.x, y: r.y, width: r.width, height: r.height
+				};
+			}));
+		})()`
+		raw, err := browser.Unwrap(tab.EvalBounded(ctx, script, scriptMillis))
+		if err != nil {
+			return nil, err
+		}
+		var candidates []captchaImageCandidate
+		if err := json.Unmarshal([]byte(raw), &candidates); err != nil {
+			return nil, fmt.Errorf("captcha image probe: %w", err)
+		}
+		var out []CaptchaImage
+		var fallbackPNG []byte
+		for _, candidate := range candidates {
+			if candidate.Width <= 0 || candidate.Height <= 0 {
+				continue
+			}
+			imageData, mime, src := p.captchaCandidateBytesLocked(ctx, tab, candidate, &fallbackPNG)
+			if len(imageData) == 0 {
+				continue
+			}
+			width, height := candidate.NaturalWidth, candidate.NaturalHeight
+			if width <= 0 || height <= 0 {
+				width, height = candidate.Width, candidate.Height
+			}
+			out = append(out, CaptchaImage{
+				Base64:    base64.StdEncoding.EncodeToString(imageData),
+				MIMEType:  mime,
+				Src:       src,
+				Width:     width,
+				Height:    height,
+				BoxX:      candidate.X,
+				BoxY:      candidate.Y,
+				BoxWidth:  candidate.Width,
+				BoxHeight: candidate.Height,
+			})
+		}
+		return out, nil
+	})
+}
+
+func (p *Page) captchaCandidateBytesLocked(ctx context.Context, tab browser.Tab, candidate captchaImageCandidate, cachedPNG *[]byte) ([]byte, string, string) {
+	// Prefer the image's own data (original bytes) when it is already a data URL.
+	for _, raw := range []string{candidate.Src, candidate.DataURL} {
+		if strings.HasPrefix(raw, "data:image/") {
+			if decoded, mime, ok := decodeImageDataURL(raw); ok {
+				return decoded, mime, ""
+			}
+		}
+	}
+	// A same-origin rendered image yields a PNG data URL from the canvas.
+	if strings.HasPrefix(candidate.DataURL, "data:image/") {
+		if decoded, mime, ok := decodeImageDataURL(candidate.DataURL); ok {
+			return decoded, mime, candidate.Src
+		}
+	}
+	// A captcha image served over HTTP is fetched through the browser transport
+	// (the network policy still applies).
+	if strings.HasPrefix(candidate.Src, "http://") || strings.HasPrefix(candidate.Src, "https://") {
+		if fetched, mime := p.fetchCaptchaImageLocked(ctx, candidate.Src); len(fetched) > 0 {
+			return fetched, mime, candidate.Src
+		}
+	}
+	// Cross-origin pixels cannot be read; crop the rendered viewport instead.
+	if len(*cachedPNG) == 0 {
+		data, err := browser.Unwrap(tab.Screenshot(ctx, browser.ScreenshotRequest{
+			Width: viewportWidth, Height: viewportHeight, Format: browser.ScreenshotFormatPng(),
+		}))
+		if err == nil {
+			*cachedPNG = data
+		}
+	}
+	if len(*cachedPNG) > 0 {
+		if cropped, err := cropCaptchaPNG(*cachedPNG, candidate.X, candidate.Y, candidate.Width, candidate.Height); err == nil {
+			return cropped, "image/png", candidate.Src
+		}
+	}
+	return nil, "", ""
+}
+
+func decodeImageDataURL(raw string) ([]byte, string, bool) {
+	header, payload, ok := strings.Cut(raw, ",")
+	if !ok {
+		return nil, "", false
+	}
+	mime := "image/png"
+	if strings.HasPrefix(header, "data:") {
+		spec := strings.TrimPrefix(header, "data:")
+		if idx := strings.Index(spec, ";"); idx >= 0 {
+			spec = spec[:idx]
+		}
+		if strings.TrimSpace(spec) != "" {
+			mime = strings.TrimSpace(spec)
+		}
+	}
+	if strings.Contains(header, ";base64") {
+		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(payload))
+		if err != nil {
+			return nil, "", false
+		}
+		return decoded, mime, true
+	}
+	// Non-base64 data URLs are rare for images; treat the payload as base64
+	// only when the header advertised it, so an undecodable payload fails.
+	return nil, "", false
+}
+
+func (p *Page) fetchCaptchaImageLocked(ctx context.Context, rawURL string) ([]byte, string) {
+	transport, err := p.m.transportFor(p.profile)
+	if err != nil {
+		return nil, ""
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, captchaImageFetchTime)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, ""
+	}
+	client := &http.Client{Transport: transport, Timeout: captchaImageFetchTime}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, ""
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCaptchaImageBytes+1))
+	if err != nil || len(body) > maxCaptchaImageBytes {
+		return nil, ""
+	}
+	mime := strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0])
+	if mime == "" || !strings.HasPrefix(mime, "image/") {
+		mime = http.DetectContentType(body)
+	}
+	if !strings.HasPrefix(mime, "image/") {
+		return nil, ""
+	}
+	return body, mime
+}
+
+func cropCaptchaPNG(pngData []byte, x, y, width, height float64) ([]byte, error) {
+	img, err := png.Decode(bytes.NewReader(pngData))
+	if err != nil {
+		return nil, err
+	}
+	bounds := img.Bounds()
+	scaleX := float64(bounds.Dx()) / float64(viewportWidth)
+	scaleY := float64(bounds.Dy()) / float64(viewportHeight)
+	rect := image.Rect(
+		int(x*scaleX), int(y*scaleY),
+		int((x+width)*scaleX), int((y+height)*scaleY),
+	).Intersect(bounds)
+	if rect.Empty() {
+		return nil, fmt.Errorf("captcha region is outside the viewport")
+	}
+	cropped := image.NewRGBA(image.Rect(0, 0, rect.Dx(), rect.Dy()))
+	draw.Draw(cropped, cropped.Bounds(), img, rect.Min, draw.Src)
+	var out bytes.Buffer
+	if err := png.Encode(&out, cropped); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// DeclaredTool is one site-declared WebMCP tool discovered on the current page.
+type DeclaredTool struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	InputSchema json.RawMessage `json:"inputSchema,omitempty"`
+	Invoke      string          `json:"invoke,omitempty"`
+}
+
+const (
+	maxWebMCPTools       = 32
+	maxWebMCPSchemaLen   = 8 * 1024
+	maxWebMCPManifest    = 64 * 1024
+	maxWebMCPDescription = 500
+)
+
+// DiscoveredTools returns the current page's discovered WebMCP tools.
+func (p *Page) DiscoveredTools() []DeclaredTool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]DeclaredTool(nil), p.discovered...)
+}
+
+// discoverWebMCPLocked probes the page for a site-declared tool manifest: a
+// <script type="application/webmcp+json" id="webmcp"> tag, window.__WEBMCP__ /
+// navigator.webmcp, or a <link rel="webmcp" href="..."> fetched through the
+// browser transport. The manifest is untrusted input: it is validated and
+// bounded before any tool is registered.
+func (p *Page) discoverWebMCPLocked(ctx context.Context, _ browser.Tab) {
+	if p.engine == nil {
+		return
+	}
+	p.discoverWebMCPContextLocked(ctx)
+}
+
+func (p *Page) discoverWebMCPContextLocked(ctx context.Context) {
+	tab, err := p.tabLocked()
+	if err != nil {
+		return
+	}
+	raw, err := browser.Unwrap(tab.EvalBounded(ctx, `(() => {
+		const script = document.querySelector('script[type="application/webmcp+json"]#webmcp, script[type="application/webmcp+json"]');
+		if (script && script.textContent.trim()) return script.textContent;
+		try {
+			const manifest = window.__WEBMCP__ || (navigator && navigator.webmcp);
+			if (manifest && typeof manifest === 'object' && manifest.tools) return JSON.stringify(manifest);
+		} catch (_) {}
+		return '';
+	})()`, scriptMillis))
+	if err != nil || strings.TrimSpace(raw) == "" {
+		// Try a linked manifest.
+		href, hrefErr := browser.Unwrap(tab.EvalBounded(ctx, `(() => {
+			const link = document.querySelector('link[rel="webmcp"]');
+			return link ? link.href : '';
+		})()`, scriptMillis))
+		if hrefErr == nil && strings.TrimSpace(href) != "" {
+			if fetched := p.fetchWebMCPManifestLocked(ctx, strings.TrimSpace(href)); fetched != "" {
+				raw = fetched
+			}
+		}
+	}
+	if strings.TrimSpace(raw) == "" {
+		p.discovered = nil
+		return
+	}
+	tools, ok := parseWebMCPManifest([]byte(raw))
+	if !ok {
+		p.discovered = nil
+		return
+	}
+	p.discovered = tools
+}
+
+func (p *Page) fetchWebMCPManifestLocked(ctx context.Context, rawURL string) string {
+	transport, err := p.m.transportFor(p.profile)
+	if err != nil {
+		return ""
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return ""
+	}
+	client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return ""
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxWebMCPManifest+1))
+	if err != nil || len(body) > maxWebMCPManifest {
+		return ""
+	}
+	return string(body)
+}
+
+// parseWebMCPManifest validates and bounds a flat tool manifest. An invalid
+// manifest is ignored (ok=false), never partially registered beyond the cap.
+func parseWebMCPManifest(raw []byte) ([]DeclaredTool, bool) {
+	if len(raw) == 0 || len(raw) > maxWebMCPManifest {
+		return nil, false
+	}
+	var doc struct {
+		Tools []struct {
+			Name        string          `json:"name"`
+			Description string          `json:"description"`
+			InputSchema json.RawMessage `json:"inputSchema"`
+			Invoke      string          `json:"invoke"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		// Accept a bare array as a convenience.
+		var bare []struct {
+			Name        string          `json:"name"`
+			Description string          `json:"description"`
+			InputSchema json.RawMessage `json:"inputSchema"`
+			Invoke      string          `json:"invoke"`
+		}
+		if arrErr := json.Unmarshal(raw, &bare); arrErr != nil {
+			return nil, false
+		}
+		doc.Tools = bare
+	}
+	if len(doc.Tools) == 0 {
+		return nil, false
+	}
+	seen := map[string]bool{}
+	out := make([]DeclaredTool, 0, min(len(doc.Tools), maxWebMCPTools))
+	for _, item := range doc.Tools {
+		if len(out) >= maxWebMCPTools {
+			break
+		}
+		name := strings.TrimSpace(item.Name)
+		if !validWebMCPName(name) || seen[strings.ToLower(name)] {
+			continue
+		}
+		schema := item.InputSchema
+		if len(schema) > maxWebMCPSchemaLen {
+			continue
+		}
+		invoke := strings.TrimSpace(item.Invoke)
+		if len(invoke) > 4000 {
+			continue
+		}
+		seen[strings.ToLower(name)] = true
+		desc := strings.TrimSpace(item.Description)
+		if len(desc) > maxWebMCPDescription {
+			desc = desc[:maxWebMCPDescription]
+		}
+		out = append(out, DeclaredTool{
+			Name: name, Description: desc, InputSchema: schema, Invoke: invoke,
+		})
+	}
+	if len(out) == 0 {
+		return nil, false
+	}
+	return out, true
+}
+
+func validWebMCPName(name string) bool {
+	if name == "" || len(name) > 64 {
+		return false
+	}
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-', r == '.':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// BestDeclaredTool picks the site-declared tool whose description best matches
+// a goal, or nil when none is a clear match. browser_task prefers it; without
+// a match the loop falls back to the ref-based accessibility snapshot.
+func (p *Page) BestDeclaredTool(goal string) *DeclaredTool {
+	tools := p.DiscoveredTools()
+	if len(tools) == 0 {
+		return nil
+	}
+	goalTokens := significantTokens(goal)
+	if len(goalTokens) == 0 {
+		return nil
+	}
+	bestScore := 0
+	var best *DeclaredTool
+	for i := range tools {
+		tokens := significantTokens(tools[i].Name + " " + tools[i].Description)
+		score := 0
+		for _, gt := range goalTokens {
+			for _, tt := range tokens {
+				if gt == tt {
+					score++
+					break
+				}
+			}
+		}
+		if score > bestScore {
+			bestScore = score
+			best = &tools[i]
+		}
+	}
+	if bestScore < 1 {
+		return nil
+	}
+	return best
+}
+
+func significantTokens(text string) []string {
+	var out []string
+	for _, word := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+	}) {
+		if len(word) >= 3 && !webMCPStopWords[word] {
+			out = append(out, word)
+		}
+	}
+	return out
+}
+
+var webMCPStopWords = map[string]bool{
+	"the": true, "and": true, "for": true, "with": true, "that": true, "this": true,
+	"from": true, "into": true, "your": true, "you": true, "are": true, "can": true,
+}
+
+// InvokeDeclaredTool calls a discovered site tool in the page's own scope with a
+// bounded EvalBounded call, returning its JSON value.
+func (p *Page) InvokeDeclaredTool(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return RecoverValue(func() (json.RawMessage, error) {
+		var tool *DeclaredTool
+		for i := range p.discovered {
+			if strings.EqualFold(p.discovered[i].Name, name) {
+				tool = &p.discovered[i]
+				break
+			}
+		}
+		if tool == nil {
+			return nil, fmt.Errorf("no WebMCP tool named %q is declared on this page", name)
+		}
+		tab, err := p.tabLocked()
+		if err != nil {
+			return nil, err
+		}
+		if len(args) == 0 {
+			args = json.RawMessage("{}")
+		}
+		encodedName, _ := json.Marshal(tool.Name)
+		encodedInvoke, _ := json.Marshal(tool.Invoke)
+		script := `(async () => {
+			const name = ` + string(encodedName) + `;
+			const invokeName = ` + string(encodedInvoke) + `;
+			const args = ` + string(args) + `;
+			if (typeof window.__webmcpInvoke === 'function') return await window.__webmcpInvoke(name, args);
+			if (invokeName && typeof window[invokeName] === 'function') return await window[invokeName](args);
+			const registry = window.__WEBMCP__ || (navigator && navigator.webmcp);
+			if (registry && typeof registry.invoke === 'function') return await registry.invoke(name, args);
+			throw new Error('WebMCP tool ' + name + ' has no invocable function');
+		})()`
+		value, err := p.engine.EvaluateJSON(ctx, tab, script)
+		if err != nil {
+			return nil, p.failed(ctx, err)
+		}
+		return value, nil
 	})
 }

@@ -1,8 +1,22 @@
 // Package retry holds the transient-failure rules and capped backoff shared by
-// the driver's outbound reads: the same "briefly unavailable" shapes that a
-// network layer sees (429/5xx status, an upstream_unavailable code, a
-// rate-limit notice, a dropped connection) are worth another attempt; a 4xx
-// auth/config refusal is not, and a caller's own cancellation is never retried.
+// the driver's outbound reads (see RetryRead in page.go): the same "briefly
+// unavailable" shapes that a network layer sees (429/5xx status, an
+// upstream_unavailable code, a rate-limit notice, a dropped connection) are
+// worth another attempt; a 4xx auth/config refusal is not, and a caller's own
+// cancellation is never retried.
+//
+//   - Status(code) classifies 408, 429 and 5xx as transient; other 4xx are
+//     configuration or caller errors.
+//   - Text(message) matches gateway outage wording (503 Service Unavailable,
+//     upstream_unavailable, briefly unavailable, retry shortly, server_error,
+//     rate limits, dropped connections) while leaving permanent refusals alone.
+//   - Error(err) applies the text rule to a transport error, excluding caller
+//     cancellation and deterministic failures (certificate verification,
+//     NXDOMAIN, proxy CONNECT authentication).
+//   - Delay(attempt, base, max) and Sleep(ctx, delay) are a deterministic
+//     exponential backoff that respects the caller's context.
+//
+// Each caller loops with its own bounded attempt count.
 package retry
 
 import (

@@ -1,10 +1,17 @@
 // Package readability provides functionality to extract readable content from HTML documents.
 // It implements an algorithm similar to Mozilla's Readability.js to identify and extract
 // the main content from web pages, removing clutter, navigation, ads, and other non-content elements.
+
 package readability
 
 import (
+	"io"
+	"strings"
+	"unicode"
+
 	"github.com/malivvan/browser/internal/readability/dom"
+	"github.com/malivvan/browser/internal/readability/parser"
+	"golang.org/x/net/html"
 )
 
 // GetElementsByTagName returns all elements with the specified tag name in the element tree.
@@ -150,4 +157,198 @@ func GetLinkDensity(element *dom.VElement) float64 {
 //   - A float64 representing the text density
 func GetTextDensity(element *dom.VElement) float64 {
 	return dom.GetTextDensity(element)
+}
+
+// ParseHTML parses an HTML string and returns a virtual DOM document.
+// It uses golang.org/x/net/html for parsing and converts the result to our internal DOM structure.
+// The baseURI parameter is used to resolve relative URLs in the document.
+//
+// Parameters:
+//   - htmlContent: The HTML string to parse
+//   - baseURI: The base URI for resolving relative URLs (can be empty)
+//
+// Returns:
+//   - A pointer to a VDocument representing the parsed HTML
+//   - An error if parsing fails
+func ParseHTML(htmlContent string, baseURI string) (*dom.VDocument, error) {
+	return parser.ParseHTML(htmlContent, baseURI)
+}
+
+// SerializeToHTML converts a virtual DOM element to an HTML string.
+// This is useful for converting a VNode back to an HTML string after processing.
+//
+// Parameters:
+//   - node: The VNode to serialize
+//
+// Returns:
+//   - An HTML string representation of the node
+func SerializeToHTML(node dom.VNode) string {
+	return parser.SerializeToHTML(node)
+}
+
+// SerializeDocumentToHTML converts a virtual DOM document to an HTML string.
+// This serializes an entire document, including the doctype and HTML structure.
+//
+// Parameters:
+//   - doc: The VDocument to serialize
+//
+// Returns:
+//   - An HTML string representation of the document
+func SerializeDocumentToHTML(doc *dom.VDocument) string {
+	return parser.SerializeDocumentToHTML(doc)
+}
+
+// SerializeToWriter writes the HTML representation of a node to a writer.
+// This is useful for streaming HTML output to a file or response writer.
+//
+// Parameters:
+//   - node: The VNode to serialize
+//   - w: The io.Writer to write to
+//
+// Returns:
+//   - An error if writing fails
+func SerializeToWriter(node dom.VNode, w io.Writer) error {
+	return parser.SerializeToWriter(node, w)
+}
+
+// SerializeDocumentToWriter writes the HTML representation of a document to a writer.
+// This serializes an entire document to a writer, which is useful for streaming
+// HTML output to a file or response writer.
+//
+// Parameters:
+//   - doc: The VDocument to serialize
+//   - w: The io.Writer to write to
+//
+// Returns:
+//   - An error if writing fails
+func SerializeDocumentToWriter(doc *dom.VDocument, w io.Writer) error {
+	return parser.SerializeDocumentToWriter(doc, w)
+}
+
+const noBreakSpace = '\u00A0'
+
+// Render plain text from HTML DOM with awareness of block-level elements
+// https://developer.mozilla.org/en-US/docs/Web/API/HTMLElement/innerText
+func InnerText(doc *html.Node) string {
+	var tb innerTextBuilder
+
+	var render func(*html.Node, bool)
+	render = func(n *html.Node, keepWhitespace bool) {
+		if n.Type == html.TextNode {
+			if keepWhitespace {
+				tb.WritePre(n.Data)
+			} else {
+				// write each word to innerTextBuilder
+				startOfWord := -1
+				for i, r := range n.Data {
+					if unicode.IsSpace(r) {
+						if startOfWord >= 0 {
+							tb.WriteWord(n.Data[startOfWord:i])
+							startOfWord = -1
+						}
+						if r == noBreakSpace {
+							tb.QueueSpace(noBreakSpace)
+						} else {
+							tb.QueueSpace(' ')
+						}
+					} else if startOfWord < 0 {
+						startOfWord = i
+					}
+				}
+				if startOfWord >= 0 {
+					tb.WriteWord(n.Data[startOfWord:])
+				}
+			}
+			return
+		}
+
+		if n.Type == html.ElementNode {
+			switch n.Data {
+			// These elements will never contain user-facing text nodes, so there is no need to
+			// recurse into them.
+			case "head", "meta", "style", "script", "iframe",
+				"audio", "video", "track", "source", "canvas", "svg", "map", "area":
+				return
+			case "br":
+				tb.WriteNewline(1, false)
+			case "hr", "p", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "dl", "table":
+				tb.WriteNewline(2, true)
+			case "pre":
+				tb.WriteNewline(2, true)
+				keepWhitespace = true
+			case "th", "td":
+				tb.QueueSpace('\t')
+			case "div", "figure", "figcaption", "picture", "li", "dt", "dd",
+				"header", "footer", "main", "section", "article", "aside", "nav", "address",
+				"details", "summary", "dialog", "form", "fieldset",
+				"caption", "thead", "tbody", "tfoot", "tr":
+				tb.WriteNewline(1, true)
+			}
+		}
+
+		for child := n.FirstChild; child != nil; child = child.NextSibling {
+			render(child, keepWhitespace)
+		}
+	}
+
+	render(doc, false)
+	return tb.String()
+}
+
+type innerTextBuilder struct {
+	sb strings.Builder
+	sp rune
+	nl uint8
+}
+
+func (tb *innerTextBuilder) String() string {
+	return tb.sb.String()
+}
+
+func (tb *innerTextBuilder) QueueSpace(c rune) {
+	if tb.sp > 0 {
+		return
+	}
+	tb.sp = c
+}
+
+func (tb *innerTextBuilder) WriteNewline(n uint8, collapse bool) {
+	if collapse {
+		if tb.nl >= n {
+			return
+		}
+		n -= tb.nl
+	}
+	tb.nl += n
+	if collapse && tb.sb.Len() == 0 {
+		return
+	}
+	for ; n > 0; n-- {
+		tb.sb.WriteByte('\n')
+	}
+}
+
+func (tb *innerTextBuilder) WriteWord(w string) {
+	if tb.sp > 0 && tb.nl == 0 {
+		tb.sb.WriteRune(tb.sp)
+	}
+	tb.sb.WriteString(w)
+	tb.nl = 0
+	tb.sp = 0
+}
+
+func (tb *innerTextBuilder) WritePre(pre string) {
+	tb.sb.WriteString(pre)
+	tb.nl = 0
+	tb.sp = 0
+}
+
+// InnerTextHTML parses an HTML fragment and renders faithful block-aware
+// innerText (readeck's render/inner_text.go semantics).
+func InnerTextHTML(fragment string) string {
+	doc, err := html.Parse(strings.NewReader(fragment))
+	if err != nil {
+		return ""
+	}
+	return InnerText(doc)
 }
