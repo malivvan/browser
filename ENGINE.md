@@ -50,9 +50,9 @@ Corrections to the assumption this work started from:
   `package tinybrowser:browser@0.9.0`). The generated Go bindings in
   `bindings/bindings.go` are produced from that file.
 
-Engine source is vendored under `third_party/tinybrowser-go/`; read
-`third_party/tinybrowser-go/VENDORING.md` for what is present and how to
-materialize the rest (`sh third_party/tinybrowser-go/get-source.sh`).
+Engine source is vendored under `runtime/`; read
+`runtime/VENDORING.md` for what is present and how to
+materialize the rest (`sh runtime/get-source.sh`).
 
 ## How `tinybrowser.wasm` is built
 
@@ -94,7 +94,7 @@ a C compiler (for QuickJS-ng via `rquickjs-sys`), rustup and cargo.
 Reproduce in four commands, from the vendored tree:
 
 ```sh
-git -C third_party/tinybrowser-go status >/dev/null   # source present
+git -C runtime status >/dev/null   # source present
 cargo build --release --locked -p tinybrowser-wasm --target wasm32-wasip2
 cp target/wasm32-wasip2/release/tinybrowser_wasm.wasm /tmp/tinybrowser-rebuild.wasm
 sha256sum /tmp/tinybrowser-rebuild.wasm
@@ -293,7 +293,7 @@ environment probes disagree with the HTTP identity. The engine owns
 (webdriver false/absent, Chrome object, plugins/mimeTypes, languages,
 permissions, vendor, UA/platform agreement, userAgentData brands). The
 engine-level `navigator.js`/`window.js` sources under
-`third_party/tinybrowser-go/crates/renderer/src/js/scripts/web/` still contain
+`runtime/crates/renderer/src/js/scripts/web/` still contain
 the underlying `webdriver = true`/empty-plugin defaults; they should be fixed
 upstream when the component is rebuilt (the init script is the working layer
 today). Other low-entropy hints remain open: `navigator.hardwareConcurrency`

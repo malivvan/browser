@@ -33,7 +33,7 @@ ignore:
   # Generated WIT bindings (wazy) — not hand-written code.
   - "bindings/"
   # Vendored Rust engine source and the embedded binary artifact.
-  - "third_party/"
+  - "runtime/"
   - "tinybrowser.wasm"
   # Developer helper tools (not part of the library surface).
   - "scripts/"

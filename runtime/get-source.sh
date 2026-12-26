@@ -1,9 +1,9 @@
 #!/bin/sh
 # Materialize the full tinybrowser Rust workspace at the pinned commit into this
-# directory (third_party/tinybrowser-go). Needs git, rsync, and network access to
+# directory (runtime). Needs git, rsync, and network access to
 # GitHub; run it from anywhere, e.g.:
 #
-#   sh third_party/tinybrowser-go/get-source.sh [workdir]
+#   sh runtime/get-source.sh [workdir]
 #
 # The workdir defaults to /tmp/tinybrowser-clone. Nothing under
 # browser/tinybrowser.wasm is touched.

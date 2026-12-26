@@ -12,11 +12,11 @@ the files and binaries named.
 | Origin | https://github.com/tinybrowser-dev/tinybrowser |
 | Version | `v0.0.17` (commit `8fc78c86edd19e775af2bafad9759ddddc0c06ba`) |
 | License | MIT — Copyright (c) 2026 Erick Christian |
-| License text | [`third_party/tinybrowser-go/LICENSE`](third_party/tinybrowser-go/LICENSE) |
+| License text | [`runtime/LICENSE`](runtime/LICENSE) |
 | Component interface | WIT `tinybrowser:browser@0.9.0` (`bindings/browser.wit`) |
 | Shipped artifact | `tinybrowser.wasm`, 15,529,159 bytes |
 
-The engine source is vendored in [`third_party/tinybrowser-go/`](third_party/tinybrowser-go/)
+The engine source is vendored in [`runtime/`](runtime/)
 and the compiled WASI Preview 2 component is embedded in the Go package with
 `go:embed`. See [ENGINE.md](ENGINE.md) for provenance, the build recipe and the
 note about the artifact's size versus upstream's prebuilt blob.
@@ -44,9 +44,9 @@ the root package follow that project's binding layout and entry points.
 
 The engine links crates whose terms are stickier than MIT. The definitive list
 with crate names is upstream's
-[`third_party/tinybrowser-go/NOTICE`](third_party/tinybrowser-go/NOTICE), which
+[`runtime/NOTICE`](runtime/NOTICE), which
 ships here verbatim; the versions are the ones pinned in
-[`third_party/tinybrowser-go/Cargo.lock`](third_party/tinybrowser-go/Cargo.lock).
+[`runtime/Cargo.lock`](runtime/Cargo.lock).
 Summary:
 
 - **MPL-2.0** — Stylo and the Servo CSS selector parser family (`stylo`,
@@ -73,7 +73,7 @@ Summary:
 
 ## 4. Vendored Rust submodules and crates
 
-Everything under `third_party/tinybrowser-go/third_party/` is upstream's
+Everything under `runtime/third_party/` is upstream's
 pinning of build inputs, carried here as plain directories (no `.git`
 submodule state). Each keeps its own license files:
 

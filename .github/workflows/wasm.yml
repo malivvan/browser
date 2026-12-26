@@ -17,7 +17,7 @@ name: wasm engine
 #     created but CI is not started until the PR is updated or re-run.
 #
 # The build follows ENGINE.md: pinned nightly toolchain from
-# third_party/tinybrowser-go/rust-toolchain.toml (nightly-2026-11-06),
+# runtime/rust-toolchain.toml (nightly-2026-11-06),
 # rust-src and the wasm32-wasip2 target. No wasm-tools step is needed; the
 # wasm32-wasip2 cdylib is emitted as a component directly.
 
@@ -29,13 +29,13 @@ on:
   push:
     branches: [master]
     paths:
-      - "third_party/tinybrowser-go/**"
+      - "runtime/**"
       - "tinybrowser.wasm"
       - "bindings/browser.wit"
       - ".github/workflows/wasm.yml"
   pull_request:
     paths:
-      - "third_party/tinybrowser-go/**"
+      - "runtime/**"
       - "tinybrowser.wasm"
       - "bindings/browser.wit"
       - ".github/workflows/wasm.yml"
@@ -61,7 +61,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install pinned toolchain and target
-        working-directory: third_party/tinybrowser-go
+        working-directory: runtime
         run: |
           rustup toolchain install --profile minimal --component rust-src
           rustup target add wasm32-wasip2
@@ -71,10 +71,10 @@ jobs:
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: "third_party/tinybrowser-go -> target"
+          workspaces: "runtime -> target"
 
       - name: Build the component
-        working-directory: third_party/tinybrowser-go
+        working-directory: runtime
         run: |
           cargo build --release --locked -p tinybrowser-wasm --target wasm32-wasip2
           cp target/wasm32-wasip2/release/tinybrowser_wasm.wasm "$RUNNER_TEMP/tinybrowser.wasm"
@@ -137,7 +137,7 @@ jobs:
           title: "chore(wasm): update embedded tinybrowser.wasm"
           body: |
             Rebuilt `tinybrowser.wasm` from the vendored engine source in
-            `third_party/tinybrowser-go` with the pinned toolchain
+            `runtime` with the pinned toolchain
             (`nightly-2026-11-06`, target `wasm32-wasip2`).
 
             - committed SHA-256: `${{ steps.compare.outputs.committed }}`

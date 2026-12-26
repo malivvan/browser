@@ -31,7 +31,7 @@ jobs:
           cache: true
       - name: gofmt
         run: |
-          files=$(git ls-files '*.go' | grep -v '^third_party/' || true)
+          files=$(git ls-files '*.go' | grep -v '^runtime/' || true)
           unformatted=$(gofmt -l $files)
           if [ -n "$unformatted" ]; then
             echo "Unformatted Go files:"

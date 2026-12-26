@@ -266,7 +266,7 @@ The build recipe, toolchain pin (`nightly-2026-11-06`, `wasm32-wasip2`,
 `rust-src`) and provenance are documented in [ENGINE.md](ENGINE.md). Locally:
 
 ```sh
-cd third_party/tinybrowser-go
+cd runtime
 rustup toolchain install --profile minimal --component rust-src
 rustup target add wasm32-wasip2
 cargo build --release --locked -p tinybrowser-wasm --target wasm32-wasip2
@@ -294,7 +294,7 @@ differs. See the workflow header for the repository settings it needs.
 ├── internal/tokenest/       deterministic token estimate
 ├── testdata/                offline HTML fixtures for the tests
 ├── tinybrowser.wasm         embedded WASI Preview 2 component (engine 0.0.17)
-├── third_party/tinybrowser-go/  vendored Rust engine source (upstream v0.0.17)
+├── runtime/                 vendored Rust engine source (upstream v0.0.17)
 ├── scripts/decode-names/    wasm name-section decoder for attributing traps
 ├── docs/tinybrowser-go-README.md  upstream Go API README
 ├── .github/workflows/       CI, coverage and wasm automation
