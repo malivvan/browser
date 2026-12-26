@@ -17,7 +17,7 @@ env:
   CGO_ENABLED: "0"
   # CI runs the complete suite, including the slow engine tests that local
   # `go test ./...` skips by default.
-  EIDOS_FULL_TESTS: "1"
+  BROWSER_FULL_TESTS: "1"
 
 jobs:
   fmt:
@@ -104,7 +104,7 @@ jobs:
           restore-keys: |
             wazy-${{ runner.os }}-
       - name: go test
-        # Full suite (EIDOS_FULL_TESTS=1). The 15 MB wasm component is
+        # Full suite (BROWSER_FULL_TESTS=1). The 15 MB wasm component is
         # compiled once per test binary.
         env:
           CGO_ENABLED: ${{ matrix.cgo }}
