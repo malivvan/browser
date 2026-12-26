@@ -4,6 +4,7 @@
 package readability
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/malivvan/browser/internal/readability/dom"
@@ -93,18 +94,24 @@ func ToHTML(element *dom.VElement) string {
 		return result.String()
 	}
 
-	// Generate attribute string, excluding 'class'
-	var attrs strings.Builder
-	for key, value := range element.Attributes {
+	// Generate attribute string, excluding 'class'. Keys are sorted so the
+	// rendered HTML is deterministic across runs (map iteration is not).
+	keys := make([]string, 0, len(element.Attributes))
+	for key := range element.Attributes {
 		if key != "class" { // Exclude class attribute
-			if attrs.Len() > 0 {
-				attrs.WriteString(" ")
-			}
-			attrs.WriteString(key)
-			attrs.WriteString("=\"")
-			attrs.WriteString(escapeHTML(value))
-			attrs.WriteString("\"")
+			keys = append(keys, key)
 		}
+	}
+	sort.Strings(keys)
+	var attrs strings.Builder
+	for _, key := range keys {
+		if attrs.Len() > 0 {
+			attrs.WriteString(" ")
+		}
+		attrs.WriteString(key)
+		attrs.WriteString("=\"")
+		attrs.WriteString(escapeHTML(element.Attributes[key]))
+		attrs.WriteString("\"")
 	}
 
 	// For self-closing tags

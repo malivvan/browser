@@ -10,6 +10,11 @@ name: wasm engine
 #      "Allow GitHub Actions to create and approve pull requests").
 #   - The workflow token needs contents: write and pull-requests: write,
 #     declared below.
+#   - Optional: add an AUTOMATION_TOKEN secret (a fine-grained PAT with
+#     contents: write and pull-requests: write) if you want the PR opened by
+#     this workflow to trigger the ci.yml checks automatically. The built-in
+#     GITHUB_TOKEN does not trigger other workflows, so without it the PR is
+#     created but CI is not started until the PR is updated or re-run.
 #
 # The build follows ENGINE.md: pinned nightly toolchain from
 # third_party/tinybrowser-go/rust-toolchain.toml (nightly-2026-11-06),
@@ -123,7 +128,7 @@ jobs:
            (github.event_name == 'push' && github.ref == 'refs/heads/master'))
         uses: peter-evans/create-pull-request@v7
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.AUTOMATION_TOKEN || secrets.GITHUB_TOKEN }}
           branch: automation/update-tinybrowser-wasm
           delete-branch: true
           add-paths: |
