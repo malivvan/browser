@@ -1,0 +1,77 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  vet:
+    name: go vet
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: go vet
+        # -stdmethods=false: the generated component bindings in bindings/ trip
+        # the stdmethods check; the flag matches what the parent project runs.
+        run: go vet -stdmethods=false ./...
+
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            flags: -race
+          - os: macos-latest
+            flags: ""
+          - os: windows-latest
+            flags: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: go test
+        # Offline: every test mounts its own HTML, so no network is needed.
+        # The 15 MB wasm component is compiled once per test binary.
+        env:
+          CGO_ENABLED: "0"
+        run: go test ${{ matrix.flags }} -count=1 ./...
+
+  wasm:
+    name: wasm component rebuild (experimental)
+    # Non-blocking: the engine needs the pinned nightly toolchain
+    # (nightly-2026-11-06), rust-src and the wasm32-wasip2 target, which a
+    # hosted runner may not be able to provision. A failure here is a signal,
+    # not a gate on the Go module.
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned toolchain
+        working-directory: third_party/tinybrowser-go
+        run: |
+          rustup toolchain install --profile minimal --component rust-src
+          rustup target add wasm32-wasip2
+          cargo --version
+      - name: Build the component
+        working-directory: third_party/tinybrowser-go
+        run: |
+          CARGO_TARGET_DIR="$RUNNER_TEMP/tinybrowser-target" \
+            cargo build --release --locked -p tinybrowser-wasm --target wasm32-wasip2
+          cp "$RUNNER_TEMP/tinybrowser-target/wasm32-wasip2/release/tinybrowser_wasm.wasm" \
+             "$RUNNER_TEMP/tinybrowser-rebuild.wasm"
+      - name: Compare with the embedded artifact
+        run: |
+          ls -l tinybrowser.wasm "$RUNNER_TEMP/tinybrowser-rebuild.wasm"
+          sha256sum tinybrowser.wasm "$RUNNER_TEMP/tinybrowser-rebuild.wasm" || true

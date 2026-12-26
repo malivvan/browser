@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Orders</title>
+<style>
+  table { width: 100%; border-collapse: collapse }
+  td, th { padding: 6px; border-bottom: 1px solid #ccc }
+</style>
+<header class="orders-header">
+  <select>
+    <option value="All">All</option>
+    <option value="Paid">Paid</option>
+    <option value="Pending">Pending</option>
+  </select>
+</header>
+<table>
+  <thead><tr><th>Order</th><th>Status</th></tr></thead>
+  <tbody></tbody>
+</table>
+<script>
+  const orders = [
+    { id: 1, status: "Paid" },
+    { id: 2, status: "Paid" },
+    { id: 3, status: "Pending" },
+    { id: 4, status: "Paid" },
+    { id: 5, status: "Refunded" },
+  ];
+  const select = document.querySelector(".orders-header select");
+  function render() {
+    const body = document.querySelector("tbody");
+    body.textContent = "";
+    for (const order of orders) {
+      if (select.value !== "All" && order.status !== select.value) continue;
+      const row = document.createElement("tr");
+      const idCell = document.createElement("td");
+      idCell.textContent = String(order.id);
+      const statusCell = document.createElement("td");
+      statusCell.textContent = order.status;
+      row.appendChild(idCell);
+      row.appendChild(statusCell);
+      body.appendChild(row);
+    }
+  }
+  select.addEventListener("change", render);
+  render();
+</script>
+</html>

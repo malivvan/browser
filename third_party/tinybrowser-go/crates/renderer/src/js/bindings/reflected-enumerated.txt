@@ -1,0 +1,80 @@
+# Reflected enumerated attributes: the one table the binding compiler reads.
+#
+# Columns: interface, attribute, Enumerated type, content attribute,
+# missing-value default, invalid-value default. `-` means the spec's "no
+# state", which the getter reports as the empty string. A bare type name lives
+# in `crate::js::bindings::enumerated`; a dotted path is used as written.
+#
+# The WPT IDL extracts carry the member but not its keyword set or its two
+# defaults, so those three facts live here instead of in a hand-written getter
+# in `node/*.rs`.
+#
+# The IDL member's own nullability picks the JS shape of the "no state"
+# answer: `DOMString` reads `""`, `DOMString?` reads `null`.
+#
+# Reasoning for the defaults, from the specs:
+# - `dir`, `enterKeyHint`, `inputMode`, `referrerPolicy`, `scope`, `as`: the
+#   missing and invalid states both report the empty string.
+# - `loading` defaults to `eager` in both states.
+# - `preload` defaults to `auto`; `decoding` defaults to `auto`.
+# - `form.method` is `get`, `form.enctype` is `application/x-www-form-urlencoded`,
+#   and `form.autocomplete` is `on` in both states.
+# - `input.formMethod`/`button.formMethod` default to `get` only when the
+#   attribute is present but invalid; absent reads empty and the submission
+#   algorithm uses the form's own value.
+# - `track.kind` defaults to `subtitles` when absent and `metadata` when the
+#   value is not a keyword.
+
+HTMLElement dir Dir dir - -
+ElementContentEditable enterKeyHint EnterKeyHint enterkeyhint - -
+ElementContentEditable inputMode InputMode inputmode - -
+HTMLFormElement method FormMethod method Get Get
+HTMLFormElement enctype FormEnctype enctype UrlEncoded UrlEncoded
+HTMLFormElement encoding FormEnctype enctype UrlEncoded UrlEncoded
+HTMLFormElement autocomplete Autocomplete autocomplete On On
+HTMLIFrameElement referrerPolicy net::ReferrerPolicy referrerpolicy - -
+HTMLIFrameElement loading Loading loading Eager Eager
+HTMLImageElement referrerPolicy net::ReferrerPolicy referrerpolicy - -
+HTMLImageElement decoding Decoding decoding Auto Auto
+HTMLImageElement loading Loading loading Eager Eager
+HTMLImageElement fetchPriority FetchPriority fetchpriority Auto Auto
+HTMLAnchorElement referrerPolicy net::ReferrerPolicy referrerpolicy - -
+HTMLAreaElement referrerPolicy net::ReferrerPolicy referrerpolicy - -
+HTMLLinkElement referrerPolicy net::ReferrerPolicy referrerpolicy - -
+HTMLLinkElement as LinkAs as - -
+HTMLLinkElement fetchPriority FetchPriority fetchpriority Auto Auto
+HTMLScriptElement referrerPolicy net::ReferrerPolicy referrerpolicy - -
+HTMLScriptElement fetchPriority FetchPriority fetchpriority Auto Auto
+HTMLTrackElement kind TrackKind kind Subtitles Metadata
+HTMLTableCellElement scope TableScope scope - -
+HTMLMediaElement preload Preload preload Auto Auto
+HTMLMediaElement loading Loading loading Eager Eager
+
+# ARIA 1.3 enumerated state attributes. The keyword set is the type's, and
+# the two defaults come from the ARIA enumerated attribute table
+# (<https://w3c.github.io/aria/#enumerated-attribute-values-html>); `-` is the
+# Undefined state, which a nullable `DOMString?` getter reports as null.
+#
+# `aria-atomic` and `aria-haspopup` have a *missing*-value default of False,
+# but their *invalid*-value default is also False, and the published spec
+# reports a removed attribute as null, so `-` is their missing default.
+ARIAMixin ariaAtomic AriaTrueFalse aria-atomic - False
+ARIAMixin ariaAutoComplete AriaAutoComplete aria-autocomplete None None
+ARIAMixin ariaBusy AriaTrueFalse aria-busy False False
+ARIAMixin ariaChecked AriaTristate aria-checked - -
+ARIAMixin ariaCurrent AriaCurrent aria-current False True
+ARIAMixin ariaDisabled AriaTrueFalse aria-disabled False False
+ARIAMixin ariaExpanded AriaTrueFalse aria-expanded - -
+ARIAMixin ariaHasPopup AriaHasPopup aria-haspopup - False
+ARIAMixin ariaHidden AriaTrueFalse aria-hidden False False
+ARIAMixin ariaInvalid AriaInvalid aria-invalid False True
+ARIAMixin ariaLive AriaLive aria-live Off Off
+ARIAMixin ariaModal AriaTrueFalse aria-modal False False
+ARIAMixin ariaMultiLine AriaTrueFalse aria-multiline False False
+ARIAMixin ariaMultiSelectable AriaTrueFalse aria-multiselectable False False
+ARIAMixin ariaOrientation AriaOrientation aria-orientation - -
+ARIAMixin ariaPressed AriaTristate aria-pressed - -
+ARIAMixin ariaReadOnly AriaTrueFalse aria-readonly False False
+ARIAMixin ariaRequired AriaTrueFalse aria-required False False
+ARIAMixin ariaSelected AriaTrueFalse aria-selected - -
+ARIAMixin ariaSort AriaSort aria-sort None None

@@ -1,0 +1,139 @@
+---
+import "@fontsource-variable/plus-jakarta-sans/wght.css"
+import "@fontsource-variable/jetbrains-mono/wght.css"
+import sans from "@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-wght-normal.woff2"
+import { Heart, Moon, Sun } from "lucide-static"
+import "@/styles/main.css"
+import { binarySizeMb } from "@/lib/release"
+
+interface Props {
+  title: string
+  description?: string
+}
+
+const sizeMb = await binarySizeMb()
+const {
+  title,
+  description = `A pretty tiny browser you can embed anywhere: ~${sizeMb} MB, runs as WebAssembly or a native binary.`,
+} = Astro.props
+
+const canonical = new URL(Astro.url.pathname, Astro.site)
+const pathname = Astro.url.pathname
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preload" href={sans} as="font" type="font/woff2" crossorigin />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={new URL("/og.png", Astro.site)} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={new URL("/og.png", Astro.site)} />
+
+    <script is:inline>
+      ;(() => {
+        const root = document.documentElement
+        root.dataset.js = "1"
+
+        let stored = null
+        try {
+          stored = localStorage.getItem("theme")
+        } catch {
+          stored = null
+        }
+
+        if (stored === "light" || stored === "dark") root.dataset.theme = stored
+      })()
+    </script>
+    <slot name="head" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <nav class="wrap site-nav" aria-label="Main">
+        <a class="brand" href="/" aria-current={pathname === "/" ? "page" : undefined}>
+          <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true">
+            <path d="M8 8H56V56H38V26H8Z" fill="var(--fg-2)"></path>
+            <path d="M8 30H34V56H22V42H8Z" fill="var(--fg-1)"></path>
+            <rect x="8" y="46" width="10" height="10" fill="var(--fg-0)"></rect>
+          </svg>
+          <span>tinybrowser</span>
+        </a>
+        <a href="/wpt" aria-current={pathname.startsWith("/wpt") ? "page" : undefined}>WPT</a>
+        <a href="https://github.com/tinybrowser-dev/tinybrowser" rel="noreferrer">GitHub</a>
+        <a class="sponsor-link" href="https://github.com/sponsors/ericc-ch" rel="noreferrer">
+          <span class="icon" aria-hidden="true" set:html={Heart} />
+          <span>Sponsor</span>
+        </a>
+        <button id="theme-toggle" type="button" aria-label="Toggle theme">
+          <span class="icon" data-icon="sun" aria-hidden="true" hidden set:html={Sun} />
+          <span class="icon" data-icon="moon" aria-hidden="true" hidden set:html={Moon} />
+        </button>
+      </nav>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <div class="wrap">
+        <slot />
+      </div>
+    </main>
+
+    <script is:inline>
+      ;(() => {
+        const root = document.documentElement
+        const button = document.getElementById("theme-toggle")
+        const sun = button?.querySelector('[data-icon="sun"]')
+        const moon = button?.querySelector('[data-icon="moon"]')
+        const query = window.matchMedia("(prefers-color-scheme: dark)")
+        const current = () => root.dataset.theme ?? (query.matches ? "dark" : "light")
+
+        const render = () => {
+          if (!button) return
+          const dark = current() === "dark"
+          if (dark) {
+            sun?.removeAttribute("hidden")
+            moon?.setAttribute("hidden", "")
+          } else {
+            sun?.setAttribute("hidden", "")
+            moon?.removeAttribute("hidden")
+          }
+          const label = dark ? "Switch to light theme" : "Switch to dark theme"
+          button.setAttribute("aria-label", label)
+          button.setAttribute("title", label)
+        }
+
+        render()
+
+        button?.addEventListener("click", () => {
+          const next = current() === "dark" ? "light" : "dark"
+          root.dataset.theme = next
+          try {
+            localStorage.setItem("theme", next)
+          } catch {
+            /* storage is optional */
+          }
+          render()
+        })
+
+        query.addEventListener("change", () => {
+          if (!root.dataset.theme) render()
+        })
+      })()
+    </script>
+  </body>
+</html>

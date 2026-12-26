@@ -1,0 +1,50 @@
+---
+import { plural, type Regression } from "@/lib/record"
+
+interface Props {
+  regression: Regression | null
+  /** Change in passing subtests against the previous index entry. */
+  passDelta: number | null
+}
+
+const { regression, passDelta } = Astro.props
+
+/** A flaky file puts every subtest in the diff. The count is the files, not the rows. */
+function fileCount(rows: Array<{ test: string }>): number {
+  return new Set(rows.map((row) => row.test)).size
+}
+
+const regressed = regression ? fileCount(regression.regressions) : 0
+const fixed = regression ? fileCount(regression.fixes) : 0
+const timedOut = regression ? fileCount(regression.new_timeouts) : 0
+---
+
+<div>
+  <div class="section-head">
+    <h2>Changes since previous run</h2>
+  </div>
+  {regression === null ? (
+    <p class="diff-note">No diff yet.</p>
+  ) : regression.previous_sha === null ? (
+    <p class="diff-note">First run. Diff appears after the next run.</p>
+  ) : !regression.comparable ? (
+    <p class="diff-note">WPT revision changed. Run is not comparable with the previous one.</p>
+  ) : (
+    <div>
+      {passDelta !== null && <p class="diff-lead">
+        <span class="strong">
+          {(passDelta >= 0 ? "+" : "-") + Math.abs(passDelta).toLocaleString("en-US")}
+        </span
+        >{" "} subtests passing
+      </p>}
+      <p class="diff-counts">
+        <span class={regressed ? "strong" : "muted"}>{plural(regressed, "file")} regressed</span>
+        <span class="muted">{plural(fixed, "file")} fixed</span>
+        <span class="muted">{plural(timedOut, "file")} newly timing out</span>
+      </p>
+      <p class="diff-note">
+        <a href="/wpt/data/regressions.json">Raw diff</a>
+      </p>
+    </div>
+  )}
+</div>

@@ -1,0 +1,861 @@
+// https://w3c.github.io/webdriver/#perform-actions
+(function() {
+  const { Event, MouseEvent, PointerEvent, KeyboardEvent, InputEvent, WheelEvent } = globalThis;
+  const addEventListener = Node.prototype.addEventListener;
+  const changeState = host.slots('input change state');
+  const uploadPaths = host.slots('input upload paths');
+  const pointerStates = new __tbPrivateMap();
+  const pointerIds = [];
+  const pressedKeys = [];
+  const primaryPointers = new __tbPrivateMap();
+  const preventMouseEvents = new __tbPrivateSet();
+  let nextPointerId = 1;
+  const pointerState = (id, pointerType) => {
+    if (!pointerStates.has(id)) {
+      const type = pointerType || 'mouse';
+      const pointerId = nextPointerId++;
+      const isPrimary = !primaryPointers.has(type);
+      if (isPrimary) primaryPointers.set(type, pointerId);
+      pointerIds.push(id);
+      pointerStates.set(id, {
+        x: 0, y: 0, buttons: 0, target: null, pointerType: type, pointerId, isPrimary,
+      });
+    }
+    return pointerStates.get(id);
+  };
+  const at = (x, y) => {
+    let found = document.elementFromPoint ? document.elementFromPoint(x, y) : null;
+    while (found && found.shadowRoot
+        && typeof found.shadowRoot.elementFromPoint === 'function') {
+      const inner = found.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === found) break;
+      found = inner;
+    }
+    return found || document.documentElement || document.body;
+  };
+  const centerOf = origin => {
+    if (!origin || typeof origin !== 'object') return null;
+    let element = origin;
+    if (typeof origin.__tbRemote === 'number') {
+      element = host.__tb_webdriver_element(origin.__tbRemote);
+    }
+    if (!element || typeof element.getBoundingClientRect !== 'function') return null;
+    const rect = element.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  };
+  let shiftDown = false;
+  let ctrlDown = false;
+  let altDown = false;
+  let metaDown = false;
+  const modifierInit = mask => {
+    const m = mask || 0;
+    return {
+      altKey: altDown || !!(m & 1),
+      ctrlKey: ctrlDown || !!(m & 2),
+      metaKey: metaDown || !!(m & 4),
+      shiftKey: shiftDown || !!(m & 8),
+    };
+  };
+  const mouseInit = (x, y, buttons, extra) => Object.assign({
+    bubbles: true, cancelable: true, composed: true, view: globalThis,
+    clientX: x, clientY: y, screenX: x, screenY: y, buttons: buttons || 0,
+  }, modifierInit(extra && extra.modifiers), extra || {});
+  const pointerInit = (state, x, y, extra) => {
+    const init = Object.assign({ button: -1 }, extra || null);
+    return Object.assign(mouseInit(x, y, state.buttons, init), {
+      pointerId: state.pointerId, isPrimary: state.isPrimary, pointerType: state.pointerType,
+      pressure: state.buttons ? 0.5 : 0,
+    });
+  };
+  const fire = (node, event) => node ? host.__tbDispatchTargetTrusted(node, event) : false;
+  let activeNode = null;
+  const clearActive = () => {
+    if (activeNode !== null) {
+      host.__tbSetActive(activeNode, false);
+      activeNode = null;
+    }
+  };
+  const setActive = node => {
+    clearActive();
+    if (!node) return;
+    let target = node;
+    if (node.localName === 'label') target = node.control || node;
+    host.__tbSetActive(target, true);
+    activeNode = target;
+  };
+  const pointerItem = (state, item) => {
+    if (item.type === 'pointerMove') {
+      const center = centerOf(item.origin);
+      let x, y;
+      if (center) { x = center.x + (item.x || 0); y = center.y + (item.y || 0); }
+      else if (item.origin === 'pointer') { x = state.x + (item.x || 0); y = state.y + (item.y || 0); }
+      else if (item.origin === undefined || item.origin === 'viewport') { x = item.x || 0; y = item.y || 0; }
+      // https://w3c.github.io/webdriver/#dfn-pointer-move
+      else throw new Error('stale element reference: pointer origin did not resolve');
+      const next = at(x, y);
+      if (state.target && state.target !== next) {
+        fire(state.target, new PointerEvent('pointerout', pointerInit(state, state.x, state.y)));
+        fire(state.target, new PointerEvent('pointerleave', pointerInit(state, state.x, state.y)));
+        fire(state.target, new MouseEvent('mouseout', mouseInit(state.x, state.y, state.buttons)));
+        fire(state.target, new MouseEvent('mouseleave', mouseInit(state.x, state.y, state.buttons)));
+        fire(next, new PointerEvent('pointerover', pointerInit(state, x, y)));
+        fire(next, new PointerEvent('pointerenter', pointerInit(state, x, y)));
+        fire(next, new MouseEvent('mouseover', mouseInit(x, y, state.buttons)));
+        fire(next, new MouseEvent('mouseenter', mouseInit(x, y, state.buttons)));
+      }
+      state.x = x; state.y = y; state.target = next;
+      const moveExtra = item.modifiers ? { modifiers: item.modifiers } : null;
+      fire(next, new PointerEvent('pointermove', pointerInit(state, x, y, moveExtra)));
+      if (!preventMouseEvents.has(state.pointerType)) {
+        fire(next, new MouseEvent('mousemove', mouseInit(x, y, state.buttons, moveExtra)));
+      }
+    } else if (item.type === 'pointerDown') {
+      if (item.x !== undefined) state.x = item.x;
+      if (item.y !== undefined) state.y = item.y;
+      const button = item.button || 0;
+      const detail = item.clickCount || 1;
+      const extra = { button: button, detail: detail, modifiers: item.modifiers || 0 };
+      state.buttons |= 1 << button;
+      const node = at(state.x, state.y);
+      state.target = node;
+      if (node && typeof node.focus === 'function') node.focus();
+      setActive(node);
+      // https://w3c.github.io/pointerevents/#mapping-for-devices-that-support-hover
+      if (!fire(node, new PointerEvent('pointerdown', pointerInit(state, state.x, state.y, extra)))) {
+        preventMouseEvents.add(state.pointerType);
+      }
+      if (!preventMouseEvents.has(state.pointerType)) {
+        fire(node, new MouseEvent('mousedown', mouseInit(state.x, state.y, state.buttons, extra)));
+      }
+      if (button === 2) {
+        fire(node, new PointerEvent('contextmenu', pointerInit(state, state.x, state.y, extra)));
+      }
+    } else if (item.type === 'pointerUp') {
+      if (item.x !== undefined) state.x = item.x;
+      if (item.y !== undefined) state.y = item.y;
+      const button = item.button || 0;
+      const detail = item.clickCount || 1;
+      const extra = { button: button, detail: detail, modifiers: item.modifiers || 0 };
+      // https://w3c.github.io/uievents/#dom-mouseevent-buttons
+      state.buttons &= ~(1 << button);
+      clearActive();
+      const node = at(state.x, state.y);
+      fire(node, new PointerEvent('pointerup', pointerInit(state, state.x, state.y, extra)));
+      // https://w3c.github.io/pointerevents/#mapping-for-devices-that-support-hover
+      if (!preventMouseEvents.has(state.pointerType)) {
+        fire(node, new MouseEvent('mouseup', mouseInit(state.x, state.y, state.buttons, extra)));
+      }
+      preventMouseEvents.delete(state.pointerType);
+      if (button === 0) {
+        // https://html.spec.whatwg.org/multipage/interaction.html#activation-behavior
+        fire(node, new PointerEvent('click', pointerInit(state, state.x, state.y, extra)));
+        if (detail === 2) {
+          fire(node, new MouseEvent('dblclick', mouseInit(state.x, state.y, 0, extra)));
+        }
+      }
+    } else if (item.type === 'pointerCancel') {
+      fire(at(state.x, state.y), new PointerEvent('pointercancel', pointerInit(state, state.x, state.y)));
+      if (!preventMouseEvents.has(state.pointerType)) {
+        host.__tbDispatchTrusted(new MouseEvent('mouseup', mouseInit(state.x, state.y, state.buttons)));
+      }
+      preventMouseEvents.delete(state.pointerType);
+      state.buttons = 0;
+    } else throw new TypeError('unknown pointer action type: ' + item.type);
+  };
+  // https://w3c.github.io/webdriver/#keyboard-actions
+  // https://w3c.github.io/uievents/#legacy-key-models
+  const specialKeys = {
+    '\uE000': ['Unidentified', '', 0, 0], '\uE001': ['Cancel', '', 0, 3],
+    '\uE002': ['Help', 'Help', 0, 6], '\uE003': ['Backspace', 'Backspace', 0, 8],
+    '\uE004': ['Tab', 'Tab', 0, 9], '\uE005': ['Clear', '', 0, 12],
+    '\uE006': ['Enter', 'Enter', 0, 13], '\uE007': ['Enter', 'NumpadEnter', 3, 13],
+    '\uE008': ['Shift', 'ShiftLeft', 1, 16], '\uE009': ['Control', 'ControlLeft', 1, 17],
+    '\uE00A': ['Alt', 'AltLeft', 1, 18], '\uE00B': ['Pause', 'Pause', 0, 19],
+    '\uE00C': ['Escape', 'Escape', 0, 27], '\uE00D': [' ', 'Space', 0, 32],
+    '\uE00E': ['PageUp', 'PageUp', 0, 33], '\uE00F': ['PageDown', 'PageDown', 0, 34],
+    '\uE010': ['End', 'End', 0, 35], '\uE011': ['Home', 'Home', 0, 36],
+    '\uE012': ['ArrowLeft', 'ArrowLeft', 0, 37], '\uE013': ['ArrowUp', 'ArrowUp', 0, 38],
+    '\uE014': ['ArrowRight', 'ArrowRight', 0, 39], '\uE015': ['ArrowDown', 'ArrowDown', 0, 40],
+    '\uE016': ['Insert', 'Insert', 0, 45], '\uE017': ['Delete', 'Delete', 0, 46],
+    '\uE018': [';', 'Semicolon', 0, 186], '\uE019': ['=', 'Equal', 0, 187],
+    '\uE01A': ['0', 'Numpad0', 3, 96], '\uE01B': ['1', 'Numpad1', 3, 97],
+    '\uE01C': ['2', 'Numpad2', 3, 98], '\uE01D': ['3', 'Numpad3', 3, 99],
+    '\uE01E': ['4', 'Numpad4', 3, 100], '\uE01F': ['5', 'Numpad5', 3, 101],
+    '\uE020': ['6', 'Numpad6', 3, 102], '\uE021': ['7', 'Numpad7', 3, 103],
+    '\uE022': ['8', 'Numpad8', 3, 104], '\uE023': ['9', 'Numpad9', 3, 105],
+    '\uE024': ['*', 'NumpadMultiply', 3, 106], '\uE025': ['+', 'NumpadAdd', 3, 107],
+    '\uE026': [',', 'NumpadComma', 3, 108], '\uE027': ['-', 'NumpadSubtract', 3, 109],
+    '\uE028': ['.', 'NumpadDecimal', 3, 110], '\uE029': ['/', 'NumpadDivide', 3, 111],
+    '\uE031': ['F1', 'F1', 0, 112], '\uE032': ['F2', 'F2', 0, 113], '\uE033': ['F3', 'F3', 0, 114],
+    '\uE034': ['F4', 'F4', 0, 115], '\uE035': ['F5', 'F5', 0, 116], '\uE036': ['F6', 'F6', 0, 117],
+    '\uE037': ['F7', 'F7', 0, 118], '\uE038': ['F8', 'F8', 0, 119], '\uE039': ['F9', 'F9', 0, 120],
+    '\uE03A': ['F10', 'F10', 0, 121], '\uE03B': ['F11', 'F11', 0, 122], '\uE03C': ['F12', 'F12', 0, 123],
+    '\uE03D': ['Meta', 'MetaLeft', 1, 91], '\uE040': ['ZenkakuHankaku', '', 0, 0],
+    '\uE050': ['Shift', 'ShiftRight', 2, 16], '\uE051': ['Control', 'ControlRight', 2, 17],
+    '\uE052': ['Alt', 'AltRight', 2, 18], '\uE053': ['Meta', 'MetaRight', 2, 93],
+    '\uE054': ['PageUp', 'Numpad9', 3, 33], '\uE055': ['PageDown', 'Numpad3', 3, 34],
+    '\uE056': ['End', 'Numpad1', 3, 35], '\uE057': ['Home', 'Numpad7', 3, 36],
+    '\uE058': ['ArrowLeft', 'Numpad4', 3, 37], '\uE059': ['ArrowUp', 'Numpad8', 3, 38],
+    '\uE05A': ['ArrowRight', 'Numpad6', 3, 39], '\uE05B': ['ArrowDown', 'Numpad2', 3, 40],
+    '\uE05C': ['Insert', 'Numpad0', 3, 45], '\uE05D': ['Delete', 'NumpadDecimal', 3, 46],
+  };
+  const punctCodes = {
+    '`': ['Backquote', 192], '~': ['Backquote', 192], '!': ['Digit1', 49], '@': ['Digit2', 50],
+    '#': ['Digit3', 51], '$': ['Digit4', 52], '%': ['Digit5', 53], '^': ['Digit6', 54],
+    '&': ['Digit7', 55], '*': ['Digit8', 56], '(': ['Digit9', 57], ')': ['Digit0', 48],
+    '-': ['Minus', 189], '_': ['Minus', 189], '=': ['Equal', 187], '+': ['Equal', 187],
+    '[': ['BracketLeft', 219], '{': ['BracketLeft', 219], ']': ['BracketRight', 221],
+    '}': ['BracketRight', 221], '\\': ['Backslash', 220], '|': ['Backslash', 220],
+    ';': ['Semicolon', 186], ':': ['Semicolon', 186], '\'': ['Quote', 222], '"': ['Quote', 222],
+    ',': ['Comma', 188], '<': ['Comma', 188], '.': ['Period', 190], '>': ['Period', 190],
+    '/': ['Slash', 191], '?': ['Slash', 191], ' ': ['Space', 32], '\n': ['Enter', 13],
+  };
+  const keyOf = value => {
+    if (specialKeys[value]) {
+      const entry = specialKeys[value];
+      return { key: entry[0], code: entry[1], location: entry[2], keyCode: entry[3] };
+    }
+    if (value.length === 1) {
+      if (value >= 'a' && value <= 'z') {
+        const upper = value.toUpperCase();
+        return { key: value, code: 'Key' + upper, location: 0, keyCode: upper.charCodeAt(0) };
+      }
+      if (value >= 'A' && value <= 'Z') {
+        return { key: value, code: 'Key' + value, location: 0, keyCode: value.charCodeAt(0) };
+      }
+      if (value >= '0' && value <= '9') {
+        return { key: value, code: 'Digit' + value, location: 0, keyCode: value.charCodeAt(0) };
+      }
+      const punct = punctCodes[value];
+      return {
+        key: value === '\n' ? 'Enter' : value,
+        code: punct ? punct[0] : '',
+        location: 0,
+        keyCode: punct ? punct[1] : 0,
+      };
+    }
+    return { key: value, code: '', location: 0, keyCode: 0 };
+  };
+  // https://html.spec.whatwg.org/multipage/input.html#common-input-element-attributes
+  const EDITABLE_TYPES = new Set([
+    'text', 'search', 'tel', 'url', 'email', 'password',
+    'date', 'month', 'week', 'time', 'datetime-local', 'number',
+  ]);
+  const textControl = (doc = document) => {
+    const element = activeDocument(doc).activeElement;
+    if (!element) return null;
+    const editable = element.tagName === 'TEXTAREA'
+      || (element.tagName === 'INPUT' && EDITABLE_TYPES.has(element.type));
+    if (!editable || element.disabled || element.readOnly) return null;
+    return element;
+  };
+  // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#default-button
+  const isSubmitButton = element => element.tagName === 'BUTTON'
+    ? element.type === 'submit'
+    : element.tagName === 'INPUT' && (element.type === 'submit' || element.type === 'image');
+  const defaultButton = form => {
+    const controls = form.ownerDocument.querySelectorAll('button, input');
+    for (const element of controls) {
+      if (element.form === form && isSubmitButton(element)) return element;
+    }
+    return null;
+  };
+  // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#implicit-submission
+  const implicitSubmission = (doc = document) => {
+    const element = activeDocument(doc).activeElement;
+    if (!element || element.tagName !== 'INPUT' || element.disabled
+        || !EDITABLE_TYPES.has(element.type)) return;
+    const form = element.form;
+    if (form === null) return;
+    const button = defaultButton(form);
+    if (button !== null) {
+      if (button.matches(':disabled')) return;
+      fire(button, new MouseEvent('click', {
+        bubbles: true, cancelable: true, composed: true, view: globalThis,
+      }));
+      return;
+    }
+    let blocking = 0;
+    for (const control of form.elements) {
+      if (control.tagName === 'INPUT' && EDITABLE_TYPES.has(control.type)) blocking += 1;
+      if (blocking > 1) return;
+    }
+    host.__tbRequestSubmit(form);
+  };
+  // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#do-not-apply
+  const supportsSelection = element =>
+    element.tagName === 'TEXTAREA' || element.selectionStart !== null;
+  // https://html.spec.whatwg.org/multipage/input.html#number-state-(type=number
+  const editText = element =>
+    element.tagName === 'INPUT' && element.type === 'number'
+      ? (host.__tbNumberBuffer(element) ?? element.value)
+      : element.value;
+  const caretStart = element => {
+    const text = editText(element);
+    if (supportsSelection(element)) {
+      return element.selectionStart === null || element.selectionStart === undefined
+        ? text.length : element.selectionStart;
+    }
+    const position = host.__tbCaret(element);
+    return position === null ? text.length : Math.min(position, text.length);
+  };
+  const caretEnd = element => {
+    const text = editText(element);
+    if (supportsSelection(element)) {
+      return element.selectionEnd === null || element.selectionEnd === undefined
+        ? text.length : element.selectionEnd;
+    }
+    const position = host.__tbCaret(element);
+    return position === null ? text.length : Math.min(position, text.length);
+  };
+  const setCaret = (element, position) => {
+    if (supportsSelection(element)) element.setSelectionRange(position, position);
+    else host.__tbSetCaret(element, position);
+  };
+  // https://html.spec.whatwg.org/multipage/input.html#number-state-(type=number
+  const NUMBER_INVALID = 0;
+  const NUMBER_EMPTY = 1;
+  const NUMBER_COMPLETE = 3;
+  const NUMBER_TRAILING_DOT = 4;
+  const fireInput = (element, inputType, data) => {
+    fire(element, new InputEvent('input', {
+      bubbles: true, composed: true, inputType: inputType, data: data,
+    }));
+  };
+  // https://w3c.github.io/uievents/#events-inputevents
+  const replaceRange = (element, text, start, end, inputType, data) => {
+    const before = new InputEvent('beforeinput', {
+      bubbles: true, cancelable: true, composed: true, inputType: inputType, data: data,
+    });
+    if (!fire(element, before)) return;
+    host.__tbMarkUserEdited(element);
+    if (element.tagName === 'INPUT' && element.type === 'number') {
+      const buffer = editText(element);
+      const value = buffer.slice(0, start) + text + buffer.slice(end);
+      const state = host.__tbNumberBufferState(value);
+      if (state === NUMBER_INVALID) return;
+      host.__tbSetNumberBuffer(element, value);
+      // https://html.spec.whatwg.org/multipage/input.html#number-state-(type=number
+      let exposed = '';
+      if (state === NUMBER_COMPLETE) {
+        exposed = value.startsWith('+') ? value.slice(1) : value;
+        host.__tbSetBadInput(element, false);
+      } else if (state === NUMBER_TRAILING_DOT) {
+        exposed = value.startsWith('+') ? value.slice(1, -1) : value.slice(0, -1);
+        host.__tbSetBadInput(element, false);
+      } else if (state === NUMBER_EMPTY) {
+        host.__tbSetBadInput(element, false);
+      } else {
+        host.__tbSetBadInput(element, true);
+      }
+      host.__tbSetNativeValue(element, exposed);
+      setCaret(element, start + text.length);
+      fireInput(element, inputType, data);
+      return;
+    }
+    const value = element.value.slice(0, start) + text + element.value.slice(end);
+    // https://html.spec.whatwg.org/multipage/interaction.html#input-events
+    host.__tbSetNativeValue(element, value);
+    setCaret(element, start + text.length);
+    fireInput(element, inputType, data);
+  };
+  const contentEditableHost = (doc = document) => {
+    const element = activeDocument(doc).activeElement;
+    if (!element || !element.isContentEditable) return null;
+    return element;
+  };
+  const placeContentEditableCaret = (element, atStart) => {
+    const owner = element.ownerDocument || document;
+    const view = owner.defaultView;
+    const selection = view && typeof view.getSelection === 'function' ? view.getSelection() : null;
+    if (!selection) return;
+    const range = owner.createRange();
+    range.selectNodeContents(element);
+    range.collapse(atStart);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  };
+  const replaceContentEditable = (element, text, inputType, data) => {
+    const owner = element.ownerDocument || document;
+    const before = new InputEvent('beforeinput', {
+      bubbles: true, cancelable: true, composed: true, inputType: inputType, data: data,
+    });
+    if (!fire(element, before)) return;
+    const insertFragment = (range, value) => {
+      const parts = value.split('\n');
+      let last = null;
+      for (let i = 0; i < parts.length; i++) {
+        if (i > 0) {
+          const br = owner.createElement('br');
+          range.insertNode(br);
+          range.setStartAfter(br);
+          range.collapse(true);
+          last = br;
+        }
+        if (parts[i]) {
+          const textNode = owner.createTextNode(parts[i]);
+          range.insertNode(textNode);
+          range.setStartAfter(textNode);
+          range.collapse(true);
+          last = textNode;
+        }
+      }
+      return last;
+    };
+    const view = owner.defaultView;
+    const sel = view && typeof view.getSelection === 'function' ? view.getSelection() : null;
+    if (sel && sel.rangeCount > 0) {
+      const range = sel.getRangeAt(0);
+      if (element.contains(range.commonAncestorContainer)) {
+        if (range.collapsed && !text && range.startContainer.nodeType === 3) {
+          const textLen = range.startContainer.nodeValue ? range.startContainer.nodeValue.length : 0;
+          if (inputType === 'deleteContentBackward' && range.startOffset > 0) {
+            range.setStart(range.startContainer, range.startOffset - 1);
+          } else if (inputType === 'deleteContentForward' && range.endOffset < textLen) {
+            range.setEnd(range.endContainer, range.endOffset + 1);
+          }
+        }
+        range.deleteContents();
+        if (text) insertFragment(range, text);
+        fireInput(element, inputType, data);
+        return;
+      }
+    }
+    if (text) {
+      const range = owner.createRange();
+      range.selectNodeContents(element);
+      range.collapse(false);
+      insertFragment(range, text);
+    }
+    fireInput(element, inputType, data);
+  };
+  const insertText = (text, doc = document) => {
+    const element = textControl(doc);
+    if (element) {
+      const start = caretStart(element);
+      const end = Math.max(start, caretEnd(element));
+      replaceRange(element, text, start, end, 'insertText', text);
+      return;
+    }
+    const editable = contentEditableHost(doc);
+    if (editable) replaceContentEditable(editable, text, 'insertText', text);
+  };
+  const deleteText = (backwards, doc = document) => {
+    const element = textControl(doc);
+    if (element) {
+      const length = editText(element).length;
+      const start = caretStart(element);
+      const end = Math.max(start, caretEnd(element));
+      if (start === end) {
+        if (backwards && start === 0) return;
+        if (!backwards && end === length) return;
+        const from = backwards ? start - 1 : start;
+        const to = backwards ? end : end + 1;
+        replaceRange(element, '', from, to, backwards ? 'deleteContentBackward' : 'deleteContentForward', null);
+      } else {
+        replaceRange(element, '', start, end, 'deleteContentBackward', null);
+      }
+      return;
+    }
+    const editable = contentEditableHost(doc);
+    if (editable) {
+      replaceContentEditable(editable, '', backwards ? 'deleteContentBackward' : 'deleteContentForward', null);
+    }
+  };
+  const moveCaret = (to, doc = document) => {
+    const element = textControl(doc);
+    if (!element) return;
+    const length = editText(element).length;
+    const start = caretStart(element);
+    const end = Math.max(start, caretEnd(element));
+    let position;
+    if (to === 'home') position = 0;
+    else if (to === 'end') position = length;
+    else if (to === 'left') position = start === end ? Math.max(0, start - 1) : start;
+    else position = start === end ? Math.min(length, end + 1) : end;
+    setCaret(element, position);
+  };
+  // https://html.spec.whatwg.org/multipage/form-elements.html#the-input-element:radio-button-group
+  const radioArrow = direction => {
+    const current = document.activeElement;
+    if (!current || current.localName !== 'input' || current.type !== 'radio') return false;
+    if (current.name === '') return true;
+    const radios = Array.from(document.querySelectorAll('input[type=radio]')).filter(radio =>
+      radio.name === current.name && radio.form === current.form && !radio.disabled);
+    const index = radios.indexOf(current);
+    if (index < 0) return true;
+    const next = radios[(index + direction + radios.length) % radios.length];
+    next.focus();
+    next.click();
+    return true;
+  };
+  const keyItem = (item, down, target) => {
+    const value = item.value === undefined ? '' : String(item.value);
+    const info = keyOf(value);
+    const doc = target && target.doc ? target.doc : document;
+    const node = target && target.node ? target.node
+      : (activeDocument(doc).activeElement
+         || activeDocument(doc).body || activeDocument(doc).documentElement);
+    const mods = modifierInit(item.modifiers || 0);
+    const resolveKey = () => (shiftDown && info.key.length === 1 && info.key >= 'a' && info.key <= 'z')
+      ? info.key.toUpperCase()
+      : info.key;
+    const keyEvent = type => {
+      const resolvedKey = resolveKey();
+      const charCode = type === 'keypress'
+        ? (resolvedKey === 'Enter' ? 13 : resolvedKey.charCodeAt(0))
+        : 0;
+      const keyCode = type === 'keypress' ? charCode : info.keyCode;
+      return new KeyboardEvent(type, Object.assign({
+        bubbles: true,
+        cancelable: true,
+        key: resolvedKey,
+        code: info.code,
+        location: info.location,
+        keyCode: keyCode,
+        charCode: charCode,
+        which: keyCode,
+      }, modifierInit(item.modifiers || 0)));
+    };
+    if (down) {
+      if (!pressedKeys.includes(value)) pressedKeys.push(value);
+      if (value === '\uE008' || value === '\uE050') shiftDown = true;
+      else if (value === '\uE009' || value === '\uE051') ctrlDown = true;
+      else if (value === '\uE00A' || value === '\uE052') altDown = true;
+      else if (value === '\uE03D' || value === '\uE053') metaDown = true;
+      if (!fire(node, keyEvent('keydown'))) return;
+      if (value === '\uE00D') {
+        const focused = activeDocument(doc).activeElement;
+        if (focused && focused.localName === 'input'
+            && (focused.type === 'checkbox' || focused.type === 'radio')
+            && !focused.disabled) {
+          setActive(focused);
+        }
+      } else if (value === '\uE004') {
+        clearActive();
+        host.__tbFocusNext(shiftDown);
+        return;
+      } else if (value === '\uE015') {
+        radioArrow(1);
+        return;
+      } else if (value === '\uE013') {
+        radioArrow(-1);
+        return;
+      } else if (value === '\uE003') {
+        deleteText(true, doc);
+        return;
+      } else if (value === '\uE017' || value === '\uE05D') {
+        deleteText(false, doc);
+        return;
+      } else if (value === '\uE011' || value === '\uE057') {
+        moveCaret('home', doc);
+        return;
+      } else if (value === '\uE010' || value === '\uE056') {
+        moveCaret('end', doc);
+        return;
+      } else if (value === '\uE012' || value === '\uE058') {
+        moveCaret('left', doc);
+        return;
+      } else if (value === '\uE014' || value === '\uE05A') {
+        moveCaret('right', doc);
+        return;
+      }
+      const text = value === '\uE00D' ? ' '
+        : (value === '\uE006' || value === '\uE007') ? '\n'
+        : specialKeys[value] ? null : resolveKey();
+      if (text === null) return;
+      if (!fire(node, keyEvent('keypress'))) return;
+      if (mods.ctrlKey || mods.altKey || mods.metaKey) return;
+      if (text === '\n') {
+        const element = textControl(doc);
+        if (element && element.tagName === 'TEXTAREA') insertText('\n', doc);
+        else if (!element && contentEditableHost(doc)) insertText('\n', doc);
+        else implicitSubmission(doc);
+      } else {
+        insertText(text, doc);
+      }
+    } else {
+      const keyIdx = pressedKeys.indexOf(value);
+      if (keyIdx !== -1) pressedKeys.splice(keyIdx, 1);
+      if (value === '\uE00D') clearActive();
+      if (value === '\uE008' || value === '\uE050') shiftDown = false;
+      else if (value === '\uE009' || value === '\uE051') ctrlDown = false;
+      else if (value === '\uE00A' || value === '\uE052') altDown = false;
+      else if (value === '\uE03D' || value === '\uE053') metaDown = false;
+      fire(node, keyEvent('keyup'));
+    }
+  };
+  const wheelItem = item => {
+    const x = item.x || 0;
+    const y = item.y || 0;
+    const dx = item.deltaX || 0;
+    const dy = item.deltaY || 0;
+    const node = at(x, y);
+    if (!node) return;
+    // https://w3c.github.io/uievents/#events-wheel
+    const accepted = fire(node, new WheelEvent('wheel', mouseInit(x, y, 0, {
+      deltaX: dx, deltaY: dy,
+    })));
+    if (!accepted) return;
+    for (let current = node; current && current.nodeType === 1; current = current.parentElement) {
+      if (current === document.documentElement || current === document.body) break;
+      const canScrollY = dy !== 0 && current.scrollHeight > current.clientHeight;
+      const canScrollX = dx !== 0 && current.scrollWidth > current.clientWidth;
+      if ((canScrollY || canScrollX) && typeof current.scrollBy === 'function') {
+        const beforeX = current.scrollLeft;
+        const beforeY = current.scrollTop;
+        current.scrollBy(dx, dy);
+        if (current.scrollLeft !== beforeX || current.scrollTop !== beforeY) return;
+      }
+    }
+    if (typeof globalThis.scrollBy === 'function') globalThis.scrollBy(dx, dy);
+  };
+  // https://w3c.github.io/webdriver/#element-click
+  host.__tbWebDriverElementClick = function(element) {
+    if (!element || typeof element.getBoundingClientRect !== 'function') return 'stale';
+    if (typeof element.checkVisibility === 'function' && !element.checkVisibility()) {
+      return 'not_interactable';
+    }
+    const style = typeof getComputedStyle === 'function' ? getComputedStyle(element) : null;
+    if (style && style.pointerEvents === 'none') return 'not_interactable';
+    const viewport = () => ({
+      width: globalThis.innerWidth || 800,
+      height: globalThis.innerHeight || 600,
+    });
+    let size = viewport();
+    let rect = element.getBoundingClientRect();
+    if (!(rect.width > 0) || !(rect.height > 0)) return 'not_interactable';
+    const visible = () => rect.right > 0 && rect.bottom > 0
+      && rect.left < size.width && rect.top < size.height;
+    if (!visible() && typeof element.scrollIntoView === 'function') {
+      element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      size = viewport();
+      rect = element.getBoundingClientRect();
+    }
+    if (!visible()) return 'not_interactable';
+    const left = Math.max(0, rect.left);
+    const top = Math.max(0, rect.top);
+    const right = Math.min(size.width, rect.right);
+    const bottom = Math.min(size.height, rect.bottom);
+    if (!(right > left) || !(bottom > top)) return 'not_interactable';
+    const x = (left + right) / 2;
+    const y = (top + bottom) / 2;
+    const owner = element.ownerDocument || document;
+    let hit = typeof owner.elementFromPoint === 'function' ? owner.elementFromPoint(x, y) : null;
+    while (hit && hit.shadowRoot && typeof hit.shadowRoot.elementFromPoint === 'function') {
+      const inner = hit.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === hit) break;
+      hit = inner;
+    }
+    if (!hit) return 'not_interactable';
+    const shadowIncludingContains = (root, target) => {
+      for (let node = target; node;) {
+        if (node === root) return true;
+        node = node.nodeType === 11 && node.host ? node.host : node.parentNode;
+      }
+      return false;
+    };
+    if (!shadowIncludingContains(element, hit)) {
+      if (shadowIncludingContains(hit, element)) return 'not_interactable';
+      return 'intercepted';
+    }
+    const state = pointerState('mouse', 'mouse');
+    pointerItem(state, { type: 'pointerMove', x: x, y: y });
+    pointerItem(state, { type: 'pointerDown', button: 0, clickCount: 1 });
+    pointerItem(state, { type: 'pointerUp', button: 0, clickCount: 1 });
+    return 'ok';
+  };
+  Object.defineProperty(host, '__tbWebDriverElementClick', {
+    writable: false, configurable: false, enumerable: false,
+  });
+  const activeDocument = (doc = document) => {
+    const element = doc.activeElement;
+    if (element && (element.localName === 'iframe' || element.localName === 'frame')
+        && element.contentDocument) {
+      return element.contentDocument;
+    }
+    return doc;
+  };
+  // https://w3c.github.io/webdriver/#element-send-keys
+  host.__tbWebDriverUpload = function(element, files, append, strict) {
+    if (!element || element.tagName !== 'INPUT' || element.type !== 'file') return 'stale';
+    if (strict) {
+      if (typeof element.checkVisibility === 'function' && !element.checkVisibility()) {
+        return 'not_interactable';
+      }
+      try { element.focus(); } catch (error) {}
+      if (document.activeElement !== element) return 'not_interactable';
+    }
+    const decode = text => {
+      const binary = globalThis.atob(text);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+      return bytes;
+    };
+    const prevPaths = uploadPaths.get(element) || [];
+    const selected = [];
+    const nextPaths = [];
+    if (append) {
+      const current = element.files;
+      for (let index = 0; index < current.length; index++) selected.push(current[index]);
+      for (let index = 0; index < prevPaths.length; index++) nextPaths.push(prevPaths[index]);
+    }
+    for (const file of files) {
+      selected.push(new File([decode(file.data)], file.name, {
+        type: file.type, lastModified: file.lastModified,
+      }));
+      nextPaths.push(file.path !== undefined ? file.path : file.name);
+    }
+    const sameSelection = nextPaths.length === prevPaths.length
+      && nextPaths.every((p, idx) => p === prevPaths[idx]);
+    element.files = host.__tbCreateFileList(selected);
+    uploadPaths.set(element, nextPaths);
+    if (sameSelection) {
+      fire(element, new Event('cancel', { bubbles: true }));
+    } else {
+      fire(element, new Event('input', { bubbles: true }));
+      fire(element, new Event('change', { bubbles: true }));
+    }
+    return 'ok';
+  };
+  Object.defineProperty(host, '__tbWebDriverUpload', {
+    writable: false, configurable: false, enumerable: false,
+  });
+  // https://w3c.github.io/webdriver/#element-send-keys
+  const hookChangeOnBlur = element => {
+    if (changeState.has(element)) return;
+    changeState.set(element, { baseline: element.value });
+    __tbApply(addEventListener, element, ['blur', () => {
+      if (element.value !== changeState.get(element).baseline) {
+        fire(element, new Event('change', { bubbles: true }));
+      }
+    }]);
+  };
+  host.__tbWebDriverSendKeys = function(element, text) {
+    if (!element || typeof element.focus !== 'function') return 'not_interactable';
+    const doc = element.ownerDocument || document;
+    const rect = element.getBoundingClientRect();
+    const view = doc.defaultView || globalThis;
+    if (rect.width > 0 && rect.height > 0
+        && (rect.bottom <= 0 || rect.right <= 0
+            || rect.top >= (view.innerHeight || 0) || rect.left >= (view.innerWidth || 0))) {
+      if (typeof element.scrollIntoView === 'function') {
+        element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      }
+    }
+    const localName = element.localName;
+    let eventDoc = doc;
+    let node = element;
+    if (localName === 'iframe' || localName === 'frame') {
+      host.__tbWebDriverSetActiveElement(element);
+      eventDoc = element.contentDocument || doc;
+      node = null;
+    } else if (element === doc.body || element === doc.documentElement) {
+      node = null;
+    } else {
+      const alreadyFocused = doc.activeElement === element;
+      const selectionInside = () => {
+        const docView = doc.defaultView;
+        const selection = docView && typeof docView.getSelection === 'function' ? docView.getSelection() : null;
+        const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+        return !!(range && element.contains(range.commonAncestorContainer));
+      };
+      if (!alreadyFocused) {
+        try { element.focus(); } catch (error) {}
+        if (doc.activeElement !== element) return 'not_interactable';
+        const editable = (element.tagName === 'INPUT' || element.tagName === 'TEXTAREA')
+          ? !element.readOnly && !element.disabled
+          : element.isContentEditable;
+        if (editable) {
+          if (element.tagName === 'INPUT' || element.tagName === 'TEXTAREA') {
+            try { element.setSelectionRange(element.value.length, element.value.length); } catch (error) {}
+          } else if (!selectionInside()) {
+            placeContentEditableCaret(element, false);
+          }
+        }
+      }
+      if (element.isContentEditable && !selectionInside()) {
+        placeContentEditableCaret(element, true);
+      }
+    }
+    if (element.tagName === 'INPUT' || element.tagName === 'TEXTAREA') {
+      hookChangeOnBlur(element);
+      changeState.get(element).baseline = element.value;
+    }
+    const target = { node: node, doc: eventDoc };
+    for (const character of String(text)) {
+      keyItem({ type: 'keyDown', value: character }, true, target);
+      keyItem({ type: 'keyUp', value: character }, false, target);
+    }
+    return 'ok';
+  };
+  Object.defineProperty(host, '__tbWebDriverSendKeys', {
+    writable: false, configurable: false, enumerable: false,
+  });
+  host.__tbWebDriverActions = function(actions) {
+    let ticks = 0;
+    for (const source of actions) {
+      const count = source.actions ? source.actions.length : 0;
+      if (count > ticks) ticks = count;
+    }
+    for (let tick = 0; tick < ticks; tick++) {
+      for (const source of actions) {
+        const item = source.actions ? source.actions[tick] : null;
+        if (!item || item.type === 'pause') continue;
+        if (source.type === 'pointer') {
+          const parameters = source.parameters || {};
+          pointerItem(pointerState(source.id, parameters.pointerType), item);
+        } else if (source.type === 'key') {
+          if (item.type === 'keyDown') keyItem(item, true);
+          else if (item.type === 'keyUp') keyItem(item, false);
+          else if (item.type === 'insertText') insertText(String(item.value === undefined ? '' : item.value));
+          else throw new TypeError('unknown key action type: ' + item.type);
+        } else if (source.type === 'wheel') {
+          if (item.type !== 'scroll') throw new TypeError('unknown wheel action type: ' + item.type);
+          wheelItem(item);
+        } else throw new TypeError('unknown action source type: ' + source.type);
+      }
+    }
+    return true;
+  };
+  Object.defineProperty(host, '__tbWebDriverActions', {
+    writable: false, configurable: false, enumerable: false,
+  });
+  host.__tbWebDriverPointerPos = function(id) {
+    const state = pointerStates.get(id);
+    return state ? [state.x, state.y] : [0, 0];
+  };
+  Object.defineProperty(host, '__tbWebDriverPointerPos', {
+    writable: false, configurable: false, enumerable: false,
+  });
+  // https://w3c.github.io/webdriver/#release-actions
+  host.__tbWebDriverReleaseActions = function() {
+    while (pressedKeys.length > 0) {
+      const value = pressedKeys.pop();
+      keyItem({ type: 'keyUp', value }, false);
+    }
+    shiftDown = false;
+    ctrlDown = false;
+    altDown = false;
+    metaDown = false;
+    while (pointerIds.length > 0) {
+      const id = pointerIds.pop();
+      const state = pointerStates.get(id);
+      if (state) {
+        for (let button = 0; button < 5; button++) {
+          if (state.buttons & (1 << button)) {
+            pointerItem(state, { type: 'pointerUp', button });
+          }
+        }
+        pointerStates.delete(id);
+      }
+    }
+    primaryPointers.clear();
+    preventMouseEvents.clear();
+    clearActive();
+    return true;
+  };
+  Object.defineProperty(host, '__tbWebDriverReleaseActions', {
+    writable: false, configurable: false, enumerable: false,
+  });
+})();

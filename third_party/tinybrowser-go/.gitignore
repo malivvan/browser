@@ -1,0 +1,14 @@
+/target/
+/node_modules/
+.direnv/
+.playwright/
+__pycache__/
+*.egg-info/
+# Coverage runs write these next to the working directory.
+*.profraw
+*.profdata
+tools/playwright/node_modules/
+tools/playwright/test-results/
+tools/playwright/playwright-report/
+third_party/blink-cdp/.update-stage/
+tools/wpt/metadata/MANIFEST.json

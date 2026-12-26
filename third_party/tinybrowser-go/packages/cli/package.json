@@ -1,0 +1,41 @@
+{
+  "name": "tinybrowser",
+  "version": "0.0.17",
+  "description": "Tiny headless browser binary for Playwright, CDP, and WebDriver.",
+  "license": "MIT",
+  "funding": [
+    {
+      "type": "github",
+      "url": "https://github.com/sponsors/ericc-ch"
+    },
+    {
+      "type": "ko-fi",
+      "url": "https://ko-fi.com/ericc_ch"
+    }
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tinybrowser-dev/tinybrowser.git"
+  },
+  "bin": {
+    "tinybrowser": "bin/tinybrowser.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "bin/",
+    "README.md",
+    "LICENSE",
+    "NOTICE",
+    "CREDITS.md"
+  ],
+  "dependencies": {},
+  "scripts": {
+    "test": "node --test test/cli.test.mjs"
+  }
+}
