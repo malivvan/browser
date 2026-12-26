@@ -3,11 +3,53 @@ name: ci
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Offline: every test mounts its own HTML, so no network is needed.
+  CGO_ENABLED: "0"
+
 jobs:
+  fmt:
+    name: gofmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: gofmt
+        run: |
+          files=$(git ls-files '*.go' | grep -v '^third_party/' || true)
+          unformatted=$(gofmt -l $files)
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted Go files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+  mod:
+    name: go mod tidy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: go mod tidy
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+
   vet:
     name: go vet
     runs-on: ubuntu-latest
@@ -25,6 +67,7 @@ jobs:
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    needs: [fmt, vet]
     strategy:
       fail-fast: false
       matrix:
@@ -41,37 +84,59 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Cache compiled wasm engine
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/malivvan-browser
+            ~/Library/Caches/malivvan-browser
+            ~/AppData/Local/malivvan-browser
+          key: wazy-${{ runner.os }}-${{ hashFiles('tinybrowser.wasm') }}
+          restore-keys: |
+            wazy-${{ runner.os }}-
       - name: go test
-        # Offline: every test mounts its own HTML, so no network is needed.
         # The 15 MB wasm component is compiled once per test binary.
-        env:
-          CGO_ENABLED: "0"
         run: go test ${{ matrix.flags }} -count=1 ./...
 
-  wasm:
-    name: wasm component rebuild (experimental)
-    # Non-blocking: the engine needs the pinned nightly toolchain
-    # (nightly-2026-11-06), rust-src and the wasm32-wasip2 target, which a
-    # hosted runner may not be able to provision. A failure here is a signal,
-    # not a gate on the Go module.
-    continue-on-error: true
+  coverage:
+    name: coverage (codecov)
     runs-on: ubuntu-latest
+    needs: [fmt, vet]
     steps:
       - uses: actions/checkout@v4
-      - name: Install pinned toolchain
-        working-directory: third_party/tinybrowser-go
-        run: |
-          rustup toolchain install --profile minimal --component rust-src
-          rustup target add wasm32-wasip2
-          cargo --version
-      - name: Build the component
-        working-directory: third_party/tinybrowser-go
-        run: |
-          CARGO_TARGET_DIR="$RUNNER_TEMP/tinybrowser-target" \
-            cargo build --release --locked -p tinybrowser-wasm --target wasm32-wasip2
-          cp "$RUNNER_TEMP/tinybrowser-target/wasm32-wasip2/release/tinybrowser_wasm.wasm" \
-             "$RUNNER_TEMP/tinybrowser-rebuild.wasm"
-      - name: Compare with the embedded artifact
-        run: |
-          ls -l tinybrowser.wasm "$RUNNER_TEMP/tinybrowser-rebuild.wasm"
-          sha256sum tinybrowser.wasm "$RUNNER_TEMP/tinybrowser-rebuild.wasm" || true
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Cache compiled wasm engine
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/malivvan-browser
+            ~/Library/Caches/malivvan-browser
+            ~/AppData/Local/malivvan-browser
+          key: wazy-${{ runner.os }}-${{ hashFiles('tinybrowser.wasm') }}
+          restore-keys: |
+            wazy-${{ runner.os }}-
+      - name: go test with coverage
+        run: go test -count=1 -covermode=atomic -coverprofile=coverage.out ./...
+      - name: Coverage summary
+        run: go tool cover -func=coverage.out | tail -1
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          # CODECOV_TOKEN is a repository secret. Fork pull requests do not
+          # receive secrets; Codecov still accepts public-repo uploads and the
+          # job stays green because fail_ci_if_error is false.
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage.out
+          flags: unittests
+          name: codecov-umbrella
+          fail_ci_if_error: false
+          verbose: true
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.out
+          retention-days: 14

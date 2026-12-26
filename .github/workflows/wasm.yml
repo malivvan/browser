@@ -1,0 +1,145 @@
+name: wasm engine
+
+# Rebuilds tinybrowser.wasm from the vendored Rust engine source and opens (or
+# updates) a pull request when the rebuilt component differs from the committed
+# artifact.
+#
+# Repository settings required for the pull-request step:
+#   - Actions must be allowed to create pull requests
+#     (Settings -> Actions -> General -> Workflow permissions ->
+#      "Allow GitHub Actions to create and approve pull requests").
+#   - The workflow token needs contents: write and pull-requests: write,
+#     declared below.
+#
+# The build follows ENGINE.md: pinned nightly toolchain from
+# third_party/tinybrowser-go/rust-toolchain.toml (nightly-2026-11-06),
+# rust-src and the wasm32-wasip2 target. No wasm-tools step is needed; the
+# wasm32-wasip2 cdylib is emitted as a component directly.
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Weekly on Monday morning UTC.
+    - cron: "23 4 * * 1"
+  push:
+    branches: [master]
+    paths:
+      - "third_party/tinybrowser-go/**"
+      - "tinybrowser.wasm"
+      - "bindings/browser.wit"
+      - ".github/workflows/wasm.yml"
+  pull_request:
+    paths:
+      - "third_party/tinybrowser-go/**"
+      - "tinybrowser.wasm"
+      - "bindings/browser.wit"
+      - ".github/workflows/wasm.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wasm-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: rebuild tinybrowser.wasm
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install pinned toolchain and target
+        working-directory: third_party/tinybrowser-go
+        run: |
+          rustup toolchain install --profile minimal --component rust-src
+          rustup target add wasm32-wasip2
+          cargo --version
+          rustc --version
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "third_party/tinybrowser-go -> target"
+
+      - name: Build the component
+        working-directory: third_party/tinybrowser-go
+        run: |
+          cargo build --release --locked -p tinybrowser-wasm --target wasm32-wasip2
+          cp target/wasm32-wasip2/release/tinybrowser_wasm.wasm "$RUNNER_TEMP/tinybrowser.wasm"
+          ls -l "$RUNNER_TEMP/tinybrowser.wasm"
+
+      - name: Compare with the embedded artifact
+        id: compare
+        run: |
+          committed=$(sha256sum tinybrowser.wasm | cut -d' ' -f1)
+          rebuilt=$(sha256sum "$RUNNER_TEMP/tinybrowser.wasm" | cut -d' ' -f1)
+          echo "committed=$committed" >> "$GITHUB_OUTPUT"
+          echo "rebuilt=$rebuilt" >> "$GITHUB_OUTPUT"
+          ls -l tinybrowser.wasm "$RUNNER_TEMP/tinybrowser.wasm"
+          if [ "$committed" = "$rebuilt" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "tinybrowser.wasm matches the rebuilt component ($committed)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Rebuilt tinybrowser.wasm differs from the committed artifact"
+              echo
+              echo "| | SHA-256 |"
+              echo "| --- | --- |"
+              echo "| committed | \`$committed\` |"
+              echo "| rebuilt | \`$rebuilt\` |"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload rebuilt component
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinybrowser-wasm
+          path: ${{ runner.temp }}/tinybrowser.wasm
+          retention-days: 14
+
+      - name: Stage rebuilt component
+        # Only scheduled, manual and default-branch runs may update the
+        # artifact; fork pull requests run read-only.
+        if: >-
+          steps.compare.outputs.changed == 'true' &&
+          (github.event_name == 'schedule' ||
+           github.event_name == 'workflow_dispatch' ||
+           (github.event_name == 'push' && github.ref == 'refs/heads/master'))
+        run: cp "$RUNNER_TEMP/tinybrowser.wasm" tinybrowser.wasm
+
+      - name: Open or update pull request
+        if: >-
+          steps.compare.outputs.changed == 'true' &&
+          (github.event_name == 'schedule' ||
+           github.event_name == 'workflow_dispatch' ||
+           (github.event_name == 'push' && github.ref == 'refs/heads/master'))
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: automation/update-tinybrowser-wasm
+          delete-branch: true
+          add-paths: |
+            tinybrowser.wasm
+          commit-message: "chore(wasm): update embedded tinybrowser.wasm"
+          title: "chore(wasm): update embedded tinybrowser.wasm"
+          body: |
+            Rebuilt `tinybrowser.wasm` from the vendored engine source in
+            `third_party/tinybrowser-go` with the pinned toolchain
+            (`nightly-2026-11-06`, target `wasm32-wasip2`).
+
+            - committed SHA-256: `${{ steps.compare.outputs.committed }}`
+            - rebuilt SHA-256: `${{ steps.compare.outputs.rebuilt }}`
+
+            Generated automatically by `.github/workflows/wasm.yml`.
+            See `ENGINE.md` for the provenance and rebuild recipe.
+          labels: |
+            automation
+            wasm
