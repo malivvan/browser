@@ -35,7 +35,7 @@ published by `Lakeshore-Labs/tinybrowser-go`).
 | Version | `v0.6.0` / commit `dc7768074f6b4e18246db5d9370025c4d2d13af5` |
 | License | MIT — Copyright (c) 2026 Lakeshore Labs, Copyright (c) 2026 Erick Christian |
 | License text | [`LICENSE-TINYBROWSER`](LICENSE-TINYBROWSER) |
-| Upstream README | [`docs/tinybrowser-go-README.md`](docs/tinybrowser-go-README.md) |
+| Upstream README | [appendix in README.md](README.md#appendix-upstream-tinybrowser-go-readme) |
 
 The generated component bindings (`bindings/bindings.go`) and the driver API in
 the root package follow that project's binding layout and entry points.

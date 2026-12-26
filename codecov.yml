@@ -37,7 +37,6 @@ ignore:
   - "tinybrowser.wasm"
   # Developer helper tools (not part of the library surface).
   - "scripts/"
-  # Documentation and offline fixtures.
-  - "docs/"
+  # Offline fixtures.
   - "testdata/"
   - "**/*_test.go"
