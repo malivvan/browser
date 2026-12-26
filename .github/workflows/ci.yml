@@ -75,12 +75,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The race detector requires cgo; the package itself is still built
+          # with CGO_ENABLED=0 in every other job and tested by
+          # TestEngineIsCGOFree.
           - os: ubuntu-latest
             flags: -race
+            cgo: "1"
           - os: macos-latest
             flags: ""
+            cgo: "0"
           - os: windows-latest
             flags: ""
+            cgo: "0"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -100,6 +106,8 @@ jobs:
       - name: go test
         # Full suite (EIDOS_FULL_TESTS=1). The 15 MB wasm component is
         # compiled once per test binary.
+        env:
+          CGO_ENABLED: ${{ matrix.cgo }}
         run: go test ${{ matrix.flags }} -count=1 ./...
 
   coverage:

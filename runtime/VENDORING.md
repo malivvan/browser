@@ -1,7 +1,7 @@
 # Vendored tinybrowser engine source
 
 This directory pins the Rust source of the engine that this module embeds as
-`runtime.wasm` at the repository root. See [`../../ENGINE.md`](../../ENGINE.md)
+`runtime.wasm` at the repository root. See [`../../README.md#appendix-embedded-engine`](../../README.md#appendix-embedded-engine)
 for the full provenance, build recipe and embedding notes.
 
 ## Provenance
@@ -57,4 +57,4 @@ The engine is MIT (`LICENSE` in this directory, upstream
 `tinybrowser-dev/tinybrowser`). It links crates under MPL-2.0, BSD-3-Clause,
 Unicode-3.0, Apache-2.0 and SIL OFL 1.1 (the built-in fallback font); the
 upstream `NOTICE` in this directory records those terms and
-`../../THIRD_PARTY_NOTICES.md` summarizes them for this repository.
+`../../README.md` (Third-party notices) summarizes them for this repository.

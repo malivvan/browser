@@ -6,7 +6,7 @@
 //
 // The engine is TinyBrowser 0.0.17 (github.com/tinybrowser-dev/tinybrowser,
 // MIT) driven through versioned WIT bindings generated for wazy. The Go API
-// follows github.com/Lakeshore-Labs/tinybrowser-go (MIT). See
-// LICENSE-TINYBROWSER, THIRD_PARTY_NOTICES.md and ENGINE.md. Everything builds
+// follows github.com/Lakeshore-Labs/tinybrowser-go (MIT). See the
+// third-party notices and embedded-engine appendix in README.md. Everything builds
 // with CGO_ENABLED=0 and needs no browser installation.
 package browser

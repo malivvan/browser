@@ -16,7 +16,7 @@ name: wasm engine
 #     GITHUB_TOKEN does not trigger other workflows, so without it the PR is
 #     created but CI is not started until the PR is updated or re-run.
 #
-# The build follows ENGINE.md: pinned nightly toolchain from
+# The build follows the embedded-engine appendix in README.md: pinned nightly toolchain from
 # runtime/rust-toolchain.toml (nightly-2026-11-06),
 # rust-src and the wasm32-wasip2 target. No wasm-tools step is needed; the
 # wasm32-wasip2 cdylib is emitted as a component directly.
@@ -144,7 +144,7 @@ jobs:
             - rebuilt SHA-256: `${{ steps.compare.outputs.rebuilt }}`
 
             Generated automatically by `.github/workflows/wasm.yml`.
-            See `ENGINE.md` for the provenance and rebuild recipe.
+            See the embedded-engine appendix in README.md for provenance and the rebuild recipe.
           labels: |
             automation
             wasm
