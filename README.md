@@ -224,20 +224,27 @@ Full docs: <https://pkg.go.dev/github.com/malivvan/browser>.
 ## Testing and coverage
 
 ```sh
-go mod tidy                      # first checkout; also writes go.sum
-CGO_ENABLED=0 go test ./...      # offline: every test mounts HTML locally
-CGO_ENABLED=0 go test -race ./...
-CGO_ENABLED=0 go test -coverprofile=coverage.out ./...
+go mod tidy                                   # first checkout; also writes go.sum
+CGO_ENABLED=0 go test ./...                   # fast default: no wasm engine tests
+EIDOS_FULL_TESTS=1 CGO_ENABLED=0 go test ./... # full suite incl. engine tests
+EIDOS_FULL_TESTS=1 CGO_ENABLED=0 go test -race ./...
+EIDOS_FULL_TESTS=1 CGO_ENABLED=0 go test -coverprofile=coverage.out ./...
 go tool cover -func=coverage.out | tail -1
-go vet -stdmethods=false ./...   # -stdmethods=false: generated bindings trip it
+go vet -stdmethods=false ./...                # -stdmethods=false: generated bindings trip it
 ```
+
+The default `go test ./...` run stays fast: the slow end-to-end tests that
+instantiate the embedded wasm engine are skipped unless `EIDOS_FULL_TESTS=1`
+is set. CI always sets it, so the full suite (and the coverage report) runs on
+GitHub Actions; `-short` is not required.
 
 Coverage is tracked on [Codecov](https://codecov.io/gh/malivvan/browser) and
 uploaded by the `coverage` job in
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) using the
 `CODECOV_TOKEN` repository secret. Generated WIT bindings (`bindings/`),
 vendor sources and the developer helper under `scripts/` are excluded via
-[`codecov.yml`](codecov.yml); hand-written package coverage is ~83%.
+[`codecov.yml`](codecov.yml); hand-written package coverage is ~83% on the
+full suite.
 
 The 15 MB component is compiled once per test process; the wazy compilation
 cache lives under `os.UserCacheDir()` and is cached in CI. A few tests are
@@ -250,7 +257,7 @@ opt-in and skip unless their env knob is set:
 
 | Workflow | What it does |
 | --- | --- |
-| [`ci.yml`](.github/workflows/ci.yml) | `gofmt` check, `go mod tidy` check, `go vet`, test matrix (Linux `-race`, macOS, Windows), and the coverage job that uploads to Codecov. |
+| [`ci.yml`](.github/workflows/ci.yml) | `gofmt` check, `go mod tidy` check, `go vet`, full test matrix (Linux `-race`, macOS, Windows) with `EIDOS_FULL_TESTS=1`, and the coverage job that uploads to Codecov. |
 | [`wasm.yml`](.github/workflows/wasm.yml) | Rebuilds `tinybrowser.wasm` from the vendored Rust engine on a schedule, on manual dispatch and on engine-path changes; opens or updates a pull request when the rebuilt artifact differs from the committed one. |
 
 ### Rebuilding the engine

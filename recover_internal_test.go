@@ -11,6 +11,7 @@ import (
 )
 
 func TestRecoverRecreatesTheEngineAfterACrash(t *testing.T) {
+	requireFull(t)
 	ctx := t.Context()
 	m := NewManager(TransportConfig{Profile: "latest", Timeout: 5 * time.Second}, nil, CaptchaConfig{})
 	defer m.Close(context.Background())

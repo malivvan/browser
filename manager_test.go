@@ -12,6 +12,7 @@ import (
 
 func newTestManager(t *testing.T) *browser.Manager {
 	t.Helper()
+	requireFull(t)
 	m := browser.NewManager(browser.TransportConfig{Profile: "latest", Timeout: 5 * time.Second}, nil, browser.CaptchaConfig{})
 	t.Cleanup(func() { _ = m.Close(context.Background()) })
 	return m

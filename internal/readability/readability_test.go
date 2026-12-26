@@ -165,7 +165,16 @@ func TestExtractMatchesFixtureBlogger(t *testing.T) {
 	}
 }
 
+// requireFull skips slow fixture extraction unless EIDOS_FULL_TESTS=1.
+func requireFull(t *testing.T) {
+	t.Helper()
+	if os.Getenv("EIDOS_FULL_TESTS") != "1" {
+		t.Skip("slow fixture test; set EIDOS_FULL_TESTS=1 to run (CI runs the full suite)")
+	}
+}
+
 func TestExtractMatchesFixtureArchiveOfOurOwn(t *testing.T) {
+	requireFull(t)
 	htmlText, meta := loadFixture(t, "archive-of-our-own")
 	article, err := Extract(htmlText, "https://archiveofourown.org/works/1", Options{})
 	if err != nil {

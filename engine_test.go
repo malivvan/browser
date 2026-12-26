@@ -30,6 +30,7 @@ func TestMain(m *testing.M) {
 
 func openSession(t *testing.T) *browser.Session {
 	t.Helper()
+	requireFull(t)
 	sharedOnce.Do(func() {
 		sharedSession, sharedErr = (browser.Client{}).Open(context.Background())
 	})

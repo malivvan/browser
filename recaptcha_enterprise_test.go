@@ -29,6 +29,7 @@ func testFrames(t *testing.T, ctx context.Context, tab bindings.Tab) []bindings.
 }
 
 func TestRecaptchaEnterpriseFixture(t *testing.T) {
+	requireFull(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 

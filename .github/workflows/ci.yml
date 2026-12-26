@@ -15,6 +15,9 @@ concurrency:
 env:
   # Offline: every test mounts its own HTML, so no network is needed.
   CGO_ENABLED: "0"
+  # CI runs the complete suite, including the slow engine tests that local
+  # `go test ./...` skips by default.
+  EIDOS_FULL_TESTS: "1"
 
 jobs:
   fmt:
@@ -95,7 +98,8 @@ jobs:
           restore-keys: |
             wazy-${{ runner.os }}-
       - name: go test
-        # The 15 MB wasm component is compiled once per test binary.
+        # Full suite (EIDOS_FULL_TESTS=1). The 15 MB wasm component is
+        # compiled once per test binary.
         run: go test ${{ matrix.flags }} -count=1 ./...
 
   coverage:
@@ -119,6 +123,7 @@ jobs:
           restore-keys: |
             wazy-${{ runner.os }}-
       - name: go test with coverage
+        # Full suite so coverage reflects the engine-backed tests too.
         run: go test -count=1 -covermode=atomic -coverprofile=coverage.out ./...
       - name: Coverage summary
         run: go tool cover -func=coverage.out | tail -1

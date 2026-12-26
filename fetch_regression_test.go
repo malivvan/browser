@@ -22,6 +22,7 @@ import (
 // storm and non-ASCII response header bytes. Completing one of those fetches
 // must not trap the wasm engine.
 func TestRedirectChainGzipCookiesAndNonASCIIHeaderDoNotCrashEngine(t *testing.T) {
+	requireFull(t)
 	ctx := t.Context()
 	finalMarker := "signup-ready"
 	cookieCounter := regexp.MustCompile(`cookies-(\d+)`)

@@ -24,6 +24,7 @@ const snapshotFixture = `<!doctype html><html lang="en"><head><title>Snap Test</
 
 func newMountedPage(t *testing.T, html string) *browser.Page {
 	t.Helper()
+	requireFull(t)
 	ctx := t.Context()
 	m := newTestManager(t)
 	page, err := m.Page(ctx, browser.CompanionOwner())
