@@ -3760,6 +3760,11 @@ impl Document {
         if passes > 0 {
             self.bump_layout_epoch();
         }
+        // The animations shim keeps its Animation objects alive across reads;
+        // tick them on the batched settle pass so finite CSS animations finish
+        // and notify the page without waiting for the next script access.
+        self.fire_js(crate::js::JsRealm::sync_animations);
+        self.adopt_js_work();
         Some(passes)
     }
 

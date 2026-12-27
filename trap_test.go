@@ -407,6 +407,84 @@ func TestCSSTransitionEndFiresAndGetAnimations(t *testing.T) {
 	}
 }
 
+// TestCSSAnimationFinishesNaturallyAndNotifies covers a finite CSS animation
+// that ends on its own: the settle pass must tick the shim's live Animation
+// objects so onfinish runs and the finished promise/event resolve without the
+// page touching the animation again, while blitz still dispatches the CSS
+// animationend once and getAnimations() drops the finished animation.
+func TestCSSAnimationFinishesNaturallyAndNotifies(t *testing.T) {
+	ctx := t.Context()
+	html := `<!doctype html><html><head><title>Finite animation</title><style>
+	@keyframes fade { from { opacity: 1 } to { opacity: 0 } }
+	#spin { width: 10px; height: 10px; }
+	#spin.spin { animation: fade 600ms linear 2; }
+	</style></head><body>
+	<div id="spin"></div>
+	<p id="status">waiting</p>
+	<script>
+	window.__events = [];
+	window.__end = 0;
+	window.__finish = 0;
+	window.__onfinish = 0;
+	const spin = document.getElementById('spin');
+	spin.addEventListener('animationstart', () => window.__events.push('animationstart'));
+	spin.addEventListener('animationend', () => {
+		window.__end++;
+		window.__events.push('animationend');
+	});
+	</script>
+	</body></html>`
+	page := newMountedPage(t, html)
+	if _, err := page.Evaluate(ctx, `() => {
+		const spin = document.getElementById('spin');
+		spin.classList.add('spin');
+		const anim = spin.getAnimations()[0];
+		window.__anim = anim;
+		anim.addEventListener('finish', () => { window.__finish++; });
+		anim.onfinish = () => {
+			window.__onfinish++;
+			document.getElementById('status').textContent = 'onfinish-fired';
+		};
+		return anim.playState;
+	}`); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := page.WaitAndSnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(snap, "onfinish-fired") {
+		t.Fatalf("onfinish did not run during settle; snapshot:\n%s", snap)
+	}
+	got, err := page.Evaluate(ctx, `() => JSON.stringify({
+		events: window.__events,
+		end: window.__end,
+		finish: window.__finish,
+		onfinish: window.__onfinish,
+		anims: document.getAnimations().length,
+		spinAnims: document.getElementById('spin').getAnimations().length,
+		state: window.__anim.playState,
+	})`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, `"finish":1`) {
+		t.Fatalf("finish event count wrong: %s", got)
+	}
+	if !strings.Contains(got, `"end":1`) {
+		t.Fatalf("animationend should fire exactly once: %s", got)
+	}
+	if !strings.Contains(got, `"onfinish":1`) {
+		t.Fatalf("onfinish should fire exactly once: %s", got)
+	}
+	if !strings.Contains(got, `"anims":0`) || !strings.Contains(got, `"spinAnims":0`) {
+		t.Fatalf("finished animation still listed after settle: %s", got)
+	}
+	if !strings.Contains(got, `"state":"finished"`) {
+		t.Fatalf("animation playState not finished: %s", got)
+	}
+}
+
 // TestSnapshotAfterSPARerenderDropsRemovedNodes covers ghost a11y nodes:
 // elements removed by a step re-render must disappear from the accessibility
 // tree, and one live DOM node must not accumulate duplicate tree entries.

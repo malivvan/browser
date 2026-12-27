@@ -29,6 +29,7 @@
   const __tbAnimationState = new WeakMap();
   const __tbAnimationRecords = new WeakMap();
   const __tbTransitionRecords = new WeakMap();
+  const __tbLiveAnimations = new Set();
   let __tbNextAnimationId = 1;
 
   const __tbState = animation => __tbAnimationState.get(animation);
@@ -52,6 +53,7 @@
         finished: false,
         finishResolvers: [],
         cssEventSent: false,
+        record: null,
       });
       this.onfinish = null;
       this.oncancel = null;
@@ -85,25 +87,14 @@
     }
     get ready() { return Promise.resolve(this); }
     finish() {
-      const state = __tbState(this);
-      if (state.finished) return;
-      const end = state.delay + __tbTotal(state);
-      state.currentTime = Number.isFinite(end) ? end : 0;
-      state.playState = 'finished';
-      state.finished = true;
-      const event = new Event('finish');
-      this.dispatchEvent(event);
-      if (typeof this.onfinish === 'function') this.onfinish(event);
-      for (const resolve of state.finishResolvers.splice(0)) resolve(this);
-      if (state.target && !state.cssEventSent) {
-        state.cssEventSent = true;
-        __tbDispatchEnd(state);
-      }
+      __tbComplete(this, true);
     }
     cancel() {
       const state = __tbState(this);
       state.playState = 'idle';
       state.finished = true;
+      if (state.record) state.record.finished = true;
+      __tbLiveAnimations.delete(this);
       const event = new Event('cancel');
       this.dispatchEvent(event);
       if (typeof this.oncancel === 'function') this.oncancel(event);
@@ -128,19 +119,49 @@
     return Number.isFinite(state.duration) ? state.duration * state.iterations : state.duration;
   }
 
+  // Manual finish() also synthesizes the CSS end event because the real CSS
+  // animation may still be running (an infinite one never ends). Natural
+  // completion does not: blitz records and dispatches the animationend /
+  // transitionend DOM event itself on the settle pass, so dispatching it again
+  // here would duplicate it.
+  function __tbComplete(animation, manual) {
+    const state = __tbState(animation);
+    if (state.finished) return;
+    if (manual) {
+      const end = state.delay + __tbTotal(state);
+      state.currentTime = Number.isFinite(end) ? end : 0;
+    }
+    state.playState = 'finished';
+    state.finished = true;
+    if (state.record) state.record.finished = true;
+    __tbLiveAnimations.delete(animation);
+    const event = new Event('finish');
+    // dispatchEvent invokes a plain `onfinish` property handler for
+    // non-Node targets, so it must not also be called explicitly here.
+    animation.dispatchEvent(event);
+    for (const resolve of state.finishResolvers.splice(0)) resolve(animation);
+    if (manual && state.target && !state.cssEventSent) {
+      state.cssEventSent = true;
+      __tbDispatchEnd(state);
+    }
+  }
+
   function __tbSync(animation) {
     const state = __tbState(animation);
     if (state.finished) return;
     const total = __tbTotal(state);
     const elapsed = Math.max(0, now() - state.startTime - state.delay);
     state.currentTime = Math.min(elapsed, total);
-    if (elapsed >= total) {
-      state.playState = 'finished';
-      state.finished = true;
-      const resolvers = state.finishResolvers.splice(0);
-      for (const resolve of resolvers) resolve(animation);
-    }
+    if (elapsed >= total) __tbComplete(animation, false);
   }
+
+  // Called from the renderer's batched settle pass so a finite CSS animation
+  // reaches its finish state (onfinish, finish event, finished promise) even
+  // when the page never touches the Animation object again.
+  function __tbSyncAnimations() {
+    for (const animation of [...__tbLiveAnimations]) __tbSync(animation);
+  }
+  host.__tbSyncAnimations = __tbSyncAnimations;
 
   function __tbDispatchEnd(state) {
     const target = state.target;
@@ -172,10 +193,12 @@
     target.dispatchEvent(event);
   }
 
-  function __tbMakeAnimation(fields) {
+  function __tbMakeAnimation(fields, record) {
     const animation = new Animation();
     const state = __tbState(animation);
     Object.assign(state, fields);
+    state.record = record || null;
+    if (record) record.animation = animation;
     state.id = fields.kind + ':' + fields.name + ':' + (__tbNextAnimationId++);
     const timing = () => ({
       delay: state.delay,
@@ -194,8 +217,17 @@
       getComputedTiming: () => ({ ...timing(), progress: 0, currentIteration: null }),
       updateTiming() {},
     };
+    __tbLiveAnimations.add(animation);
     __tbSync(animation);
     return animation;
+  }
+
+  function __tbDropRecord(record) {
+    if (!record || !record.animation) return;
+    __tbLiveAnimations.delete(record.animation);
+    const state = __tbState(record.animation);
+    if (state) state.record = null;
+    record.animation = null;
   }
 
   function __tbElementAnimations(element) {
@@ -209,6 +241,7 @@
     const durations = splitList(style.animationDuration).map(parseTimeMs);
     const delays = splitList(style.animationDelay).map(parseTimeMs);
     const iterations = splitList(style.animationIterationCount).map(parseIterations);
+    let activeAnimations = 0;
     for (let i = 0; i < names.length; i++) {
       const name = names[i];
       if (!name || name === 'none') continue;
@@ -220,28 +253,40 @@
       seen.add(key);
       let record = records.get(key);
       if (!record || record.duration !== duration || record.delay !== delay || record.iterations !== iterationCount) {
-        record = { start: now(), duration, delay, iterations: iterationCount, name };
+        __tbDropRecord(record);
+        record = { start: now(), duration, delay, iterations: iterationCount, name, finished: false, animation: null };
         records.set(key, record);
       }
-      animations.push(__tbMakeAnimation({
-        kind: 'animation',
-        name,
-        target: element,
-        duration,
-        delay,
-        iterations: iterationCount,
-        startTime: record.start,
-      }));
+      if (record.finished) continue;
+      if (!record.animation) {
+        __tbMakeAnimation({
+          kind: 'animation',
+          name,
+          target: element,
+          duration,
+          delay,
+          iterations: iterationCount,
+          startTime: record.start,
+        }, record);
+      } else {
+        __tbSync(record.animation);
+      }
+      if (record.finished) continue;
+      activeAnimations++;
+      animations.push(record.animation);
     }
     for (const key of [...records.keys()]) {
-      if (!seen.has(key)) records.delete(key);
+      if (!seen.has(key)) {
+        __tbDropRecord(records.get(key));
+        records.delete(key);
+      }
     }
     __tbAnimationRecords.set(element, records);
-    __tbCollectTransitions(element, style, animations);
+    __tbCollectTransitions(element, style, animations, activeAnimations > 0);
     return animations;
   }
 
-  function __tbCollectTransitions(element, style, animations) {
+  function __tbCollectTransitions(element, style, animations, animationActive) {
     const properties = splitList(style.transitionProperty);
     const durations = splitList(style.transitionDuration).map(parseTimeMs);
     const delays = splitList(style.transitionDelay).map(parseTimeMs);
@@ -262,29 +307,53 @@
       const previous = values.get(property);
       values.set(property, value);
       let record = records.get(property);
-      if (previous !== undefined && previous !== value) {
-        record = { start: now(), duration, delay, name: property };
+      let endedHere = false;
+      if (record && (record.finished
+          || record.duration !== duration || record.delay !== delay)) {
+        __tbDropRecord(record);
+        records.delete(property);
+        record = undefined;
+        endedHere = true;
+      }
+      if (record && now() - record.start >= record.delay + record.duration) {
+        __tbDropRecord(record);
+        records.delete(property);
+        record = undefined;
+        endedHere = true;
+      }
+      // A just-ended transition can still observe the interpolated value it
+      // ended on (or the last frame's delta). Suppress one sample so that
+      // residual does not start a fresh synthetic transition.
+      if (!record && !endedHere && previous !== undefined && previous !== value && !animationActive) {
+        record = { start: now(), duration, delay, name: property, finished: false, animation: null };
         records.set(property, record);
       }
       if (!record) continue;
-      const elapsed = now() - record.start;
-      if (elapsed >= record.delay + record.duration) {
+      seen.add(property);
+      if (!record.animation) {
+        __tbMakeAnimation({
+          kind: 'transition',
+          name: property,
+          target: element,
+          duration: record.duration,
+          delay: record.delay,
+          iterations: 1,
+          startTime: record.start,
+        }, record);
+      } else {
+        __tbSync(record.animation);
+      }
+      if (record.finished) {
         records.delete(property);
         continue;
       }
-      seen.add(property);
-      animations.push(__tbMakeAnimation({
-        kind: 'transition',
-        name: property,
-        target: element,
-        duration: record.duration,
-        delay: record.delay,
-        iterations: 1,
-        startTime: record.start,
-      }));
+      animations.push(record.animation);
     }
     for (const property of [...records.keys()]) {
-      if (property !== '__tbValues' && !seen.has(property)) records.delete(property);
+      if (property !== '__tbValues' && !seen.has(property)) {
+        __tbDropRecord(records.get(property));
+        records.delete(property);
+      }
     }
   }
 

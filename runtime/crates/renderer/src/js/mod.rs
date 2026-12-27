@@ -1480,6 +1480,22 @@ impl JsRealm {
         })
     }
 
+    // https://drafts.csswg.org/web-animations-1/#the-animation-interface
+    // The shim only builds Animation objects when a page asks for them; the
+    // settle pass ticks its live instances so a finite CSS animation finishes
+    // (onfinish, finish event, finished promise) without the page touching it.
+    pub(crate) fn sync_animations(&self) -> Result<(), JsError> {
+        self.with_budget(None, MicrotaskCheckpoint::Perform, || {
+            self.context.with(|ctx| {
+                let hook: Option<Function> = bridge::object(&ctx)?.get("__tbSyncAnimations")?;
+                if let Some(hook) = hook {
+                    hook.call::<_, ()>(())?;
+                }
+                Ok(())
+            })
+        })
+    }
+
     pub(crate) fn fire_csp_violations(
         &self,
         target: crate::dom::tree::NodeId,
