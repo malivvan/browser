@@ -61,8 +61,8 @@ go get github.com/malivvan/browser
 ```
 
 Requires Go **1.27.5+** (see `go.mod`). Builds with `CGO_ENABLED=0` on Linux,
-macOS and Windows. The first session compiles the ~15 MB wasm component once
-per process (a wazy compilation cache is kept under `os.UserCacheDir()`).
+macOS and Windows. Each session compiles the ~15 MB wasm component into its own
+wazy engine (no disk cache; see [How this module embeds it](#how-this-module-embeds-it)).
 
 ## Quick start (offline)
 
@@ -248,8 +248,8 @@ vendor sources and the developer helper under `scripts/` are excluded via
 [`codecov.yml`](codecov.yml); hand-written package coverage is ~84% on the
 full suite.
 
-The 15 MB component is compiled once per test process; the wazy compilation
-cache lives under `os.UserCacheDir()` and is cached in CI. A few tests are
+The 15 MB component is compiled into each session's own wazy engine (about 3 s);
+no disk compilation cache is used. A few tests are
 opt-in and skip unless their env knob is set:
 
 - `BROWSER_LIVE_TESTS=1` — live navigation to corporate sign-up pages (network).
@@ -514,8 +514,8 @@ from, how to rebuild it, and what it takes on this machine.
 | Field | Value |
 | --- | --- |
 | File | `runtime.wasm` |
-| Size | 15,529,159 bytes (the file shipped in this repository) |
-| SHA-256 | `10d680378f1362930e68f6ed7d28143cb58228c069f66fc2950bb7e69ab3d906` (rebuilt blob in this repo; upstream prebuilt blob was `d7933496527a208362998cf0222b597fb1fe1d12a133e3661fa73e7a4cc46975`) |
+| Size | 15,531,213 bytes (the file shipped in this repository) |
+| SHA-256 | `1ca8baf553ef000ce39ae775b1b10930d11420b9ffd6d626207127d09a2abdd3` (rebuilt blob in this repo; upstream prebuilt blob was `d7933496527a208362998cf0222b597fb1fe1d12a133e3661fa73e7a4cc46975`) |
 | Kind | WASI Preview 2 component (`wasm32-wasip2` cdylib) |
 | WIT package | `tinybrowser:browser@0.9.0` |
 | WIT world | `browser` (exports `tinybrowser:browser/engine@0.9.0`, imports `tinybrowser:browser/host@0.9.0`) |
@@ -691,14 +691,15 @@ sha256sum /tmp/tinybrowser-rebuild.wasm
 
 ### How this module embeds it
 
-- `engine.go`: `//go:embed runtime.wasm` into `var wasm []byte`, plus
-  one process-wide wazy compilation cache — a file-backed cache under the user
-  cache directory (`os.UserCacheDir()` + `malivvan-browser/wazy`, via
-  `wazy.NewCompilationCacheWithDir`) with an in-memory `wazy.NewCompilationCache()`
-  fallback. Every runtime is created with that shared cache
-  (`engine.go`: `wazy.NewRuntimeConfig().WithMemoryLimitPages(65536)
-  .WithCompilationCache(compiled)`), so the 15 MB component is compiled once per
-  process instead of once per session.
+- `engine.go`: `//go:embed runtime.wasm` into `var wasm []byte`. Every session
+  opens its own wazy runtime with a fresh engine (`wazy.NewRuntimeConfig()`), so
+  the 15 MB component is compiled once per session and no state is shared
+  between sessions. A process-wide `wazy.CompilationCache` is deliberately not
+  used: wazy's cache shares one engine across every runtime attached to it, and
+  two live browser sessions on that shared engine trap with an out of bounds
+  memory access inside the wasm `[constructor]` exports. No disk compilation
+  cache is written; `TB_INTERP=1` selects the interpreter as a debugging escape
+  hatch.
 - `bindings/`: `browser.wit` (the component contract) and the generated
   `bindings.go` that calls `tinybrowser:browser/engine@0.9.0` exports and
   implements `tinybrowser:browser/host@0.9.0` imports on top of wazy.
@@ -990,7 +991,7 @@ licenses at the pinned versions:
 
 | Module | Version | License |
 | --- | --- | --- |
-| `github.com/samyfodil/wazy` | v0.8.2 | Apache-2.0 |
+| `github.com/samyfodil/wazy` | v0.10.0 | Apache-2.0 |
 | `github.com/malivvan/client` | v1.0.1 | MIT |
 | `github.com/andybalholm/cascadia` | v1.3.5 | BSD-2-Clause |
 | `github.com/capsolver/capsolver-go` | v0.0.0-20251204081438-e4e07af23eae | BSD-2-Clause |

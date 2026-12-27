@@ -3681,6 +3681,20 @@ impl World {
         self.doc.borrow().state.remote_nodes.get(&remote).copied()
     }
 
+    // https://w3c.github.io/webdriver/#elements
+    // The remote-node table is a cache of live nodes only: drop the ids of
+    // documents and nodes the store no longer holds, so a removed subtree can
+    // neither be described nor handed back as a handle.
+    pub(crate) fn prune_dead_remotes(&mut self) {
+        let documents = self.runtime.documents.borrow();
+        let mut doc = self.doc.borrow_mut();
+        let state = &mut doc.state;
+        state.remote_ids.retain(|node, _| documents.contains_node(*node));
+        state
+            .remote_nodes
+            .retain(|_, node| documents.contains_node(*node));
+    }
+
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-document-defaultview
     pub(crate) fn is_main_document(&self, node: NodeId) -> bool {
         self.doc.borrow().document == Some(node.document_id())

@@ -523,6 +523,9 @@ impl Document {
             Some(remote) => self.node_by_remote(remote).ok_or_else(Self::missing_node)?,
             None => root,
         };
+        // https://chromedevtools.github.io/devtools-protocol/tot/Accessibility/#method-getFullAXTree
+        // The remote-node table only caches live nodes
+        self.world.borrow_mut().prune_dead_remotes();
         let focused = self.world.borrow().active_element(tree_root.document);
         let base_url = self.world.borrow().document_base_url(tree_root);
         let (built, mutation_epoch) = {

@@ -17,6 +17,13 @@ const SCROLL_FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
 impl Document {
     pub(crate) fn drain_step(&mut self) -> bool {
+        // CSS animation/transition sampling must NOT happen here: one drain
+        // step runs at most one queued task, and resolving pending style at the
+        // top of every step would settle mutations mid-batch (breaking the
+        // one-resolve-per-batch invariant) and steal the pass from the settle
+        // path. Sampling happens once the task queue drains, through
+        // `check_load` -> `settle_blitz_layout` -> `resolve_until_settled`,
+        // which advances the animation clock on the same batched resolve.
         self.adopt_dial_completions();
         while let Some(id) = self.due_timer() {
             self.tasks.push(TaskSource::Timer, Task::Timer(id));

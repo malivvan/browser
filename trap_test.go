@@ -294,6 +294,211 @@ func TestSignupTrapCSS(t *testing.T) {
 	}
 }
 
+// TestStaleRefActionReturnsCleanErrorWithoutTrap covers the crasher where an
+// SPA re-render replaces the DOM between snapshot and action: acting on the old
+// ref must return a clean stale-ref error and keep the engine instance and tab
+// alive instead of trapping inside the node-box export.
+func TestStaleRefActionReturnsCleanErrorWithoutTrap(t *testing.T) {
+	ctx := t.Context()
+	html := `<!doctype html><html><head><title>Stale ref</title></head><body>
+	<main><h1>Step one</h1><button id="next" type="button" onclick="document.getElementById('status').textContent='clicked'">Next</button>
+	<p id="status">alive</p></main></body></html>`
+	page := newMountedPage(t, html)
+	full, err := page.Snapshot(ctx, browser.SnapshotOptions{Full: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := refForLine(t, full, `button "Next"`)
+	if ref == "" {
+		t.Fatalf("snapshot has no Next button ref:\n%s", full)
+	}
+	// Replace the step the way an SPA does after a transition.
+	if _, err := page.Evaluate(ctx, `() => {
+		document.querySelector('main').innerHTML = '<h1>Step two</h1><p id="status">alive</p>';
+	}`); err != nil {
+		t.Fatal(err)
+	}
+	out, err := page.Click(ctx, ref, 0, 0)
+	if err == nil {
+		t.Fatalf("click on a stale ref %s succeeded (%q), want a stale-ref error", ref, out)
+	}
+	if strings.Contains(err.Error(), "unreachable") || strings.Contains(err.Error(), "wasm trap") {
+		t.Fatalf("stale ref trapped the engine: %v", err)
+	}
+	if !strings.Contains(err.Error(), "stale") && !strings.Contains(err.Error(), "no longer") && !strings.Contains(err.Error(), "take a new browser_snapshot") {
+		t.Fatalf("stale ref error is not actionable: %v", err)
+	}
+	// The instance and tab must still work.
+	text, err := page.PageText(ctx)
+	if err != nil {
+		t.Fatalf("page unusable after stale-ref error: %v", err)
+	}
+	if !strings.Contains(text, "alive") {
+		t.Fatalf("page text lost after stale-ref error: %q", text)
+	}
+	if _, err := page.Evaluate(ctx, `() => document.getElementById('status').textContent = 'still-usable'`); err != nil {
+		t.Fatalf("evaluate after stale-ref error: %v", err)
+	}
+}
+
+// TestCSSTransitionEndFiresAndGetAnimations covers the SPA hang: CSS
+// transitionend/animationend are dispatched while Wait/pump runs (not only on
+// a script evaluation), and document.getAnimations() exposes Animation-like
+// objects whose finish() dispatches the finish event and marks it finished.
+func TestCSSTransitionEndFiresAndGetAnimations(t *testing.T) {
+	ctx := t.Context()
+	html := `<!doctype html><html><head><title>Transitions</title><style>
+	@keyframes fade { from { opacity: 1 } to { opacity: 0 } }
+	#box { width: 10px; height: 10px; transition: width 60ms linear; }
+	#spin { animation: fade 5s linear infinite; }
+	</style></head><body>
+	<div id="box"></div><div id="spin"></div>
+	<p id="status">waiting</p>
+	<script>
+	window.__events = [];
+	document.getElementById('box').addEventListener('transitionend', () => {
+		window.__events.push('transitionend');
+		document.getElementById('status').textContent = 'transition-done';
+	});
+	document.getElementById('spin').addEventListener('animationend', () => window.__events.push('animationend'));
+	</script>
+	</body></html>`
+	page := newMountedPage(t, html)
+	if _, err := page.Evaluate(ctx, `() => {
+		const box = document.getElementById('box');
+		getComputedStyle(box).width;
+		box.style.width = '100px';
+	}`); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := page.WaitAndSnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(snap, "transition-done") {
+		t.Fatalf("transitionend did not fire during Wait; snapshot:\n%s", snap)
+	}
+	got, err := page.Evaluate(ctx, `() => JSON.stringify({
+		events: window.__events,
+		animations: document.getElementById('spin').getAnimations().map(a => a.playState),
+		total: document.getAnimations().length,
+	})`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "transitionend") {
+		t.Fatalf("transitionend missing from event log: %s", got)
+	}
+	if !strings.Contains(got, "running") || !strings.Contains(got, `"total":`) {
+		t.Fatalf("getAnimations() did not expose the running CSS animation: %s", got)
+	}
+	if got, err := page.Evaluate(ctx, `() => {
+		const spin = document.getElementById('spin');
+		let finish = 0, end = 0;
+		const anim = spin.getAnimations()[0];
+		anim.addEventListener('finish', () => finish++);
+		spin.addEventListener('animationend', () => end++);
+		anim.finish();
+		return JSON.stringify({ finish, end, state: anim.playState });
+	}`); err != nil {
+		t.Fatal(err)
+	} else if !strings.Contains(got, `"finish":1`) || !strings.Contains(got, `"state":"finished"`) {
+		t.Fatalf("Animation.finish() did not dispatch finish and mark finished: %s", got)
+	}
+}
+
+// TestSnapshotAfterSPARerenderDropsRemovedNodes covers ghost a11y nodes:
+// elements removed by a step re-render must disappear from the accessibility
+// tree, and one live DOM node must not accumulate duplicate tree entries.
+func TestSnapshotAfterSPARerenderDropsRemovedNodes(t *testing.T) {
+	ctx := t.Context()
+	html := `<!doctype html><html><head><title>SPA</title></head><body><main>
+	<h1>Name step</h1>
+	<input type="radio" name="gender" aria-label="Gender A" checked>
+	<button type="button">Next</button>
+	</main></body></html>`
+	page := newMountedPage(t, html)
+	first, err := page.Snapshot(ctx, browser.SnapshotOptions{Full: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(first, "Gender A") || strings.Count(first, `button "Next"`) != 1 {
+		t.Fatalf("initial snapshot unexpected:\n%s", first)
+	}
+	steps := []string{"Birthday step", "Gender step", "Username step", "Password step", "Terms step"}
+	for _, step := range steps {
+		if _, err := page.Evaluate(ctx, `() => {
+			document.querySelector('main').innerHTML =
+				'<h1>`+step+`</h1>' +
+				'<input type="radio" name="gender" aria-label="`+step+` radio" checked>' +
+				'<button type="button">Next</button>';
+		}`); err != nil {
+			t.Fatalf("re-render %s: %v", step, err)
+		}
+	}
+	full, err := page.Snapshot(ctx, browser.SnapshotOptions{Full: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(full, "Name step") || strings.Contains(full, "Gender A") {
+		t.Fatalf("snapshot still lists a removed step's nodes:\n%s", full)
+	}
+	if !strings.Contains(full, "Terms step") || strings.Count(full, `button "Next"`) != 1 {
+		t.Fatalf("snapshot has ghost or duplicated nodes after re-renders:\n%s", full)
+	}
+	if count := strings.Count(full, "Terms step radio"); count != 1 {
+		t.Fatalf("live radio group appears %d times, want once:\n%s", count, full)
+	}
+}
+
+// TestTwoLiveSessionsDoNotShareACompiledEngine covers the multi-session trap:
+// two browser sessions alive at once in one process (a companion owner and a
+// subagent owner, or a shared test session plus a manager test) used to trap
+// with an out of bounds memory access in the wasm [constructor] exports when
+// both runtimes shared one wazy engine through a CompilationCache. Each session
+// must open its own engine and keep working while the other one is live.
+func TestTwoLiveSessionsDoNotShareACompiledEngine(t *testing.T) {
+	ctx := t.Context()
+	first, err := (browser.Client{}).Open(ctx)
+	if err != nil {
+		t.Fatalf("open first session: %v", err)
+	}
+	defer func() { _ = first.Close(context.Background()) }()
+	firstTab, err := bindings.Unwrap(first.NewTab(ctx, "about:blank", ""))
+	if err != nil {
+		t.Fatalf("first tab: %v", err)
+	}
+	if _, err := bindings.Unwrap(firstTab.Mount(ctx, "https://first.test/", "<h1>first</h1>")); err != nil {
+		t.Fatalf("mount first: %v", err)
+	}
+	second, err := (browser.Client{}).Open(ctx)
+	if err != nil {
+		t.Fatalf("open second session while the first is live: %v", err)
+	}
+	defer func() { _ = second.Close(context.Background()) }()
+	secondTab, err := bindings.Unwrap(second.NewTab(ctx, "about:blank", ""))
+	if err != nil {
+		t.Fatalf("second tab while the first is live: %v", err)
+	}
+	if _, err := bindings.Unwrap(secondTab.Mount(ctx, "https://second.test/", "<h1>second</h1>")); err != nil {
+		t.Fatalf("mount second: %v", err)
+	}
+	firstText, err := bindings.Unwrap(firstTab.Text(ctx))
+	if err != nil {
+		t.Fatalf("first text after second opened: %v", err)
+	}
+	if !strings.Contains(firstText, "first") {
+		t.Fatalf("first text = %q", firstText)
+	}
+	secondText, err := bindings.Unwrap(secondTab.Text(ctx))
+	if err != nil {
+		t.Fatalf("second text: %v", err)
+	}
+	if !strings.Contains(secondText, "second") {
+		t.Fatalf("second text = %q", secondText)
+	}
+}
+
 // TestSignupTrapEdits applies named structural edits to the real captured page
 // and reports whether the full page still traps. Cases come from
 // BROWSER_EDIT_CASES (comma-separated). Offsets are fixed to /tmp/signup_engine.html.

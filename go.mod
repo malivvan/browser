@@ -7,7 +7,7 @@ require (
 	github.com/andybalholm/cascadia v1.3.5
 	github.com/capsolver/capsolver-go v0.0.0-20251204081438-e4e07af23eae
 	github.com/malivvan/client v1.0.1
-	github.com/samyfodil/wazy v0.8.2
+	github.com/samyfodil/wazy v0.10.0
 	github.com/tamnd/go-trafilatura v1.15.0
 	golang.org/x/net v0.65.0
 )

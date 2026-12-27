@@ -263,6 +263,23 @@ func (p *Page) nodeLocked(ctx context.Context, tab browser.Tab, target string) (
 		return browser.NodeHandle{}, errors.New("target is required: a ref from the snapshot or a CSS selector")
 	}
 	if handle, ok := p.refs[target]; ok {
+		// A ref outlives the DOM node it names: an SPA re-render can replace or
+		// remove the element between the snapshot and the action. Check the
+		// handle before any geometry/input call so a stale ref becomes a clean
+		// error instead of reaching node-box with a missing node, and drop the
+		// dead ref so later snapshots stop advertising it.
+		state, err := browser.Unwrap(tab.NodeState(ctx, handle))
+		if err == nil && !state.Connected {
+			err = browser.DomErrorMissing()
+		}
+		if err != nil {
+			var domErr browser.DomError
+			if errors.As(err, &domErr) && domErr.Case != browser.DomErrorCaseFailed {
+				delete(p.refs, target)
+				return browser.NodeHandle{}, fmt.Errorf("element ref %q is stale: the element is no longer in the page: take a new browser_snapshot", target)
+			}
+			return browser.NodeHandle{}, freshError(err)
+		}
 		return handle, nil
 	}
 	if snapshotRef.MatchString(target) {
@@ -834,8 +851,15 @@ func (p *Page) waitTargetPresentLocked(ctx context.Context, tab browser.Tab, tex
 	}
 	if strings.TrimSpace(target) != "" {
 		if strings.HasPrefix(target, "e") && snapshotRef.MatchString(target) {
-			_, ok := p.refs[target]
-			return ok, nil
+			handle, ok := p.refs[target]
+			if !ok {
+				return false, nil
+			}
+			state, err := browser.Unwrap(tab.NodeState(ctx, handle))
+			if err != nil {
+				return false, nil
+			}
+			return state.Connected, nil
 		}
 		found, err := browser.Unwrap(tab.QuerySelectorAll(ctx, nil, target))
 		if err != nil {

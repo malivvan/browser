@@ -249,6 +249,10 @@ pub(crate) fn ax_node(tab: &TabHandle, handle: NodeHandle) -> Result<AxNode, Dom
 async fn ax_node_inner(tab: &TabHandle, handle: NodeHandle) -> Result<AxNode, DomError> {
     ensure_dom_open(tab)?;
     let frame = check_handle(tab, &handle).await?;
+    // https://chromedevtools.github.io/devtools-protocol/tot/DOM/#method-describeNode
+    // A stale handle never reaches the engine: pre-flight the node so the
+    // answer is a clean Stale/Missing error instead of an engine-side lookup.
+    ensure_node(tab, frame, &handle).await?;
     let reply = tab
         .dom_in(frame, DomRequest::GetAxNode { node: handle.node })
         .await
@@ -281,6 +285,7 @@ pub(crate) fn node_box(tab: &TabHandle, handle: NodeHandle) -> Result<Option<Rec
 async fn node_box_inner(tab: &TabHandle, handle: NodeHandle) -> Result<Option<Rect>, DomError> {
     ensure_dom_open(tab)?;
     let frame = check_handle(tab, &handle).await?;
+    ensure_node(tab, frame, &handle).await?;
     let reply = tab
         .dom_in(frame, DomRequest::GetViewportBox { node: handle.node })
         .await
@@ -290,11 +295,7 @@ async fn node_box_inner(tab: &TabHandle, handle: NodeHandle) -> Result<Option<Re
             "the engine answered a viewport box request with another reply".to_owned(),
         ));
     };
-    if let Some(rect) = rect {
-        return Ok(Some(rect_of(rect)));
-    }
-    ensure_node(tab, frame, &handle).await?;
-    Ok(None)
+    Ok(rect.map(rect_of))
 }
 
 pub(crate) fn node_quads(tab: &TabHandle, handle: NodeHandle) -> Result<Vec<Rect>, DomError> {
@@ -304,6 +305,7 @@ pub(crate) fn node_quads(tab: &TabHandle, handle: NodeHandle) -> Result<Vec<Rect
 async fn node_quads_inner(tab: &TabHandle, handle: NodeHandle) -> Result<Vec<Rect>, DomError> {
     ensure_dom_open(tab)?;
     let frame = check_handle(tab, &handle).await?;
+    ensure_node(tab, frame, &handle).await?;
     let reply = tab
         .dom_in(frame, DomRequest::GetViewportQuads { node: handle.node })
         .await
@@ -313,9 +315,6 @@ async fn node_quads_inner(tab: &TabHandle, handle: NodeHandle) -> Result<Vec<Rec
             "the engine answered a viewport quads request with another reply".to_owned(),
         ));
     };
-    if quads.is_empty() {
-        ensure_node(tab, frame, &handle).await?;
-    }
     Ok(quads.into_iter().map(rect_of).collect())
 }
 
@@ -371,19 +370,11 @@ async fn node_attributes_inner(
 ) -> Result<Vec<(String, String)>, DomError> {
     ensure_dom_open(tab)?;
     let frame = check_handle(tab, &handle).await?;
-    let reply = match tab
+    ensure_node(tab, frame, &handle).await?;
+    let reply = tab
         .dom_in(frame, DomRequest::GetAttributes { node: handle.node })
         .await
-    {
-        Ok(reply) => reply,
-        Err(error) => {
-            let engine = engine_error(error);
-            return Err(ensure_node(tab, frame, &handle)
-                .await
-                .err()
-                .unwrap_or(engine));
-        }
-    };
+        .map_err(engine_error)?;
     let DomReply::Attributes { attributes } = reply else {
         return Err(DomError::Failed(
             "the engine answered an attributes request with another reply".to_owned(),
@@ -433,6 +424,7 @@ async fn focus_node_inner(
 ) -> Result<Option<NodeHandle>, DomError> {
     ensure_dom_open(tab)?;
     let frame = check_handle(tab, &handle).await?;
+    ensure_node(tab, frame, &handle).await?;
     let generation = handle.document_generation;
     let reply = tab
         .dom_in(frame, DomRequest::FocusNode { node: handle.node })
@@ -443,15 +435,11 @@ async fn focus_node_inner(
             "the engine answered a focus request with another reply".to_owned(),
         ));
     };
-    if let Some(node) = node_id {
-        return Ok(Some(NodeHandle {
-            frame: frame.get(),
-            node,
-            document_generation: generation,
-        }));
-    }
-    ensure_node(tab, frame, &handle).await?;
-    Ok(None)
+    Ok(node_id.map(|node| NodeHandle {
+        frame: frame.get(),
+        node,
+        document_generation: generation,
+    }))
 }
 
 pub(crate) fn hit_test(tab: &TabHandle, x: f64, y: f64) -> Result<Option<NodeHandle>, String> {
@@ -505,11 +493,9 @@ async fn query(
 ) -> Result<Vec<NodeHandle>, DomError> {
     ensure_dom_open(tab)?;
     let (frame, node, generation) = if let Some(handle) = &root {
-        (
-            check_handle(tab, handle).await?,
-            handle.node,
-            handle.document_generation,
-        )
+        let frame = check_handle(tab, handle).await?;
+        ensure_node(tab, frame, handle).await?;
+        (frame, handle.node, handle.document_generation)
     } else {
         let generation = tab
             .document_generation(FrameId::MAIN)

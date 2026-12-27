@@ -4380,6 +4380,11 @@ impl Document {
         self.pump_blitz_messages();
         if resolve_layout {
             // https://html.spec.whatwg.org/multipage/images.html#update-the-image-data
+            // This is the single batched style/layout resolve for the tasks
+            // drained since the previous pass; `resolve_until_settled` also
+            // samples active CSS animations/transitions on this pass, so the
+            // animation lifecycle events recorded by blitz are adopted right
+            // after `check_load` returns (see `drain_step`).
             self.settle_blitz_layout();
         } else {
             self.blitz_shell.take_redraw();

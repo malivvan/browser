@@ -26,6 +26,9 @@ indexeddb.js
 crypto.js
 history.js
 ui_events.js
+# `animations.js` installs getAnimations() and the Animation interface; it reads
+# `getComputedStyle`, `EventTarget`, `AnimationEvent`, and `TransitionEvent`.
+animations.js
 errors.js
 forms.js
 form_data.js

@@ -1105,6 +1105,32 @@ func startSocks5Proxy(t *testing.T) (*socks5Server, bool) {
 	return s, true
 }
 
+// TestEngineCompilesInProcessWithoutADiskCache guards the host wiring that a
+// stale wazy compilation cache broke: the embedded artifact must be present, and
+// opening a session must not create files under the user cache directory (a
+// cached module compiled from other bytes, or reloaded through the cache's
+// serialisation, traps with an out of bounds memory access in the wasm
+// [constructor] exports, while a fresh in-process compile runs correctly).
+func TestEngineCompilesInProcessWithoutADiskCache(t *testing.T) {
+	requireFull(t)
+	if len(wasm) == 0 {
+		t.Fatal("embedded runtime.wasm is empty")
+	}
+	cacheDir := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cacheDir)
+	ctx := t.Context()
+	session, err := (Client{}).Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(cacheDir, "malivvan-browser")); err == nil && len(entries) > 0 {
+		t.Fatalf("a disk compilation cache was created: %d entries", len(entries))
+	}
+}
+
 func handleSocks5(conn net.Conn, s *socks5Server) {
 	defer conn.Close()
 	buf := make([]byte, 262)
@@ -1372,7 +1398,7 @@ func TestTrapStderrCapture(t *testing.T) {
 		},
 	}
 	var stderr bytes.Buffer
-	r := wazy.NewRuntimeWithConfig(ctx, wazy.NewRuntimeConfig().WithMemoryLimitPages(65536).WithCompilationCache(compiled))
+	r := wazy.NewRuntimeWithConfig(ctx, openRuntimeConfig())
 	b, err := browser.Instantiate(ctx, r, wasm, browser.Imports{Host: host}, wasip2.With(wasip2.Config{Stdout: os.Stdout, Stderr: &stderr})...)
 	if err != nil {
 		r.Close(context.Background())

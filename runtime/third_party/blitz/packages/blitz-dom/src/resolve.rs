@@ -174,7 +174,10 @@ impl BaseDocument {
 
         let mut subdoc_is_animating = false;
         for &node_id in &self.sub_document_nodes {
-            let node = &mut self.nodes[node_id];
+            // A sub-document's frame element can leave the slab between passes.
+            let Some(node) = self.nodes.get_mut(node_id) else {
+                continue;
+            };
             let size = node.final_layout().size;
             if let Some(mut sub_doc) = node.subdoc_mut().map(|doc| doc.inner_mut()) {
                 // Set viewport
@@ -261,10 +264,15 @@ impl BaseDocument {
 
         if let Some(ref children) = layout_children {
             for &child_id in children {
+                // Anonymous boxes and pseudo-elements can be removed from the
+                // slab between render passes; skip stale IDs.
+                let Some(child) = self.nodes.get(child_id) else {
+                    continue;
+                };
                 // Out-of-flow children are laid out relative to their containing
                 // block, not their DOM parent: they are visited (and their overflow
                 // accounted for) via the containing block's hoisted list below.
-                if self.nodes[child_id].is_out_of_flow() {
+                if child.is_out_of_flow() {
                     continue;
                 }
                 let child_rect_in_self = self.resolve_transforms(child_id, resolve_all);
@@ -283,7 +291,10 @@ impl BaseDocument {
         *self.nodes[node_id].hoisted_children.borrow_mut() = hoisted_children;
         for pseudo in [self.nodes[node_id].before(), self.nodes[node_id].after()] {
             let Some(pseudo) = pseudo else { continue };
-            if self.nodes[pseudo].is_out_of_flow() {
+            let Some(pseudo_node) = self.nodes.get(pseudo) else {
+                continue;
+            };
+            if pseudo_node.is_out_of_flow() {
                 continue;
             }
             let child_rect_in_self = self.resolve_transforms(pseudo, resolve_all);
@@ -339,8 +350,11 @@ impl BaseDocument {
                 // Recurse into newly collected layout children
                 for child_id in layout_children.iter().copied() {
                     resolve_layout_children_recursive(doc, child_id);
-                    doc.nodes[child_id].layout_parent.set(Some(node_id));
-                    if let Some(mut data) = doc.nodes[child_id]
+                    let Some(child) = doc.nodes.get_mut(child_id) else {
+                        continue;
+                    };
+                    child.layout_parent.set(Some(node_id));
+                    if let Some(mut data) = child
                         .try_stylo_element_data_mut()
                         .and_then(|s| s.get_mut())
                     {
@@ -481,11 +495,13 @@ impl BaseDocument {
         for result in results {
             match result.data {
                 ConstructionTaskResultData::InlineLayout(layout) => {
-                    self.nodes[result.node_id].clear_layout_cache();
-                    self.nodes[result.node_id]
-                        .element_data_mut()
-                        .unwrap()
-                        .inline_layout_data = Some(layout);
+                    // The node may have been removed while its inline layout was
+                    // deferred; drop the result rather than indexing the slab.
+                    let Some(node) = self.nodes.get_mut(result.node_id) else {
+                        continue;
+                    };
+                    node.clear_layout_cache();
+                    node.element_data_mut().unwrap().inline_layout_data = Some(layout);
                 }
             }
         }

@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -164,13 +163,27 @@ func (c Client) Open(ctx context.Context, hosts ...string) (*Session, error) {
 	// large real-world pages (accounts.google.com/signup, ~100k+ nodes) and it
 	// panics inside complete-fetch; 16384 pages (1 GB) keeps the reserve
 	// generous while still bounding a runaway instance.
-	r := wazy.NewRuntimeWithConfig(ctx, wazy.NewRuntimeConfig().WithMemoryLimitPages(65536).WithCompilationCache(compiled))
+	r := wazy.NewRuntimeWithConfig(ctx, openRuntimeConfig())
 	b, err := browser.Instantiate(ctx, r, wasm, browser.Imports{Host: host}, wasip2.With(wasip2.Config{})...)
 	if err != nil {
 		r.Close(context.Background())
 		return nil, err
 	}
 	return &Session{Engine: b.Engine(), instance: b, runtime: r, host: host}, nil
+}
+
+// openRuntimeConfig builds the wazy runtime configuration: a runtime with its
+// own freshly compiled engine. It deliberately does not pass a shared
+// CompilationCache: wazy's cache shares one engine across every runtime that
+// uses it, and two live browser sessions on that shared engine trap with an out
+// of bounds memory access inside the wasm component [constructor] exports.
+// TB_INTERP=1 selects the interpreter instead, a debugging escape hatch that
+// executes the same artifact without the optimising compiler.
+func openRuntimeConfig() wazy.RuntimeConfig {
+	if os.Getenv("TB_INTERP") != "" {
+		return wazy.NewRuntimeConfigInterpreter()
+	}
+	return wazy.NewRuntimeConfig()
 }
 
 // SetPromptHandler sets the synchronous handler for alert, confirm, and prompt.
@@ -408,18 +421,3 @@ func RetryableBrowserTool(name string) bool {
 
 //go:embed runtime.wasm
 var wasm []byte
-
-// compiled holds the engine's compiled code, shared across every runtime of
-// the process. A file-backed cache is used when the user cache directory is
-// writable so a restart (or a later session after the previous one closed) can
-// load the compiled engine instead of recompiling it.
-var compiled = newCompilationCache()
-
-func newCompilationCache() wazy.CompilationCache {
-	if dir, err := os.UserCacheDir(); err == nil && dir != "" {
-		if cache, err := wazy.NewCompilationCacheWithDir(filepath.Join(dir, "malivvan-browser", "wazy")); err == nil {
-			return cache
-		}
-	}
-	return wazy.NewCompilationCache()
-}

@@ -126,6 +126,48 @@ func (p *Page) snapshotLocked(ctx context.Context, opts SnapshotOptions) (string
 	for _, n := range tree.Nodes {
 		nodes[n.Handle.Node] = n
 	}
+	// One live DOM node must have one AX entry, and nodes removed by an SPA
+	// re-render must not linger in the tree: drop entries not reachable from
+	// the returned root and duplicate child links. Without this a stale or
+	// repeated handle stays in p.refs and can be acted on as a ghost node.
+	if tree.Root != nil {
+		if _, ok := nodes[tree.Root.Node]; ok {
+			reachable := make(map[uint64]bool, len(nodes))
+			var mark func(id uint64)
+			mark = func(id uint64) {
+				if reachable[id] {
+					return
+				}
+				n, ok := nodes[id]
+				if !ok {
+					return
+				}
+				reachable[id] = true
+				for _, child := range n.Children {
+					mark(child.Node)
+				}
+			}
+			mark(tree.Root.Node)
+			for id := range nodes {
+				if !reachable[id] {
+					delete(nodes, id)
+				}
+			}
+		}
+	}
+	for id, n := range nodes {
+		seen := make(map[uint64]bool, len(n.Children))
+		children := make([]browser.NodeHandle, 0, len(n.Children))
+		for _, child := range n.Children {
+			if _, ok := nodes[child.Node]; !ok || seen[child.Node] {
+				continue
+			}
+			seen[child.Node] = true
+			children = append(children, child)
+		}
+		n.Children = children
+		nodes[id] = n
+	}
 	// Selector projection keeps ancestors and the matched elements' own
 	// subtrees so matched elements render in place with their content.
 	if len(matched) > 0 {
@@ -160,7 +202,7 @@ func (p *Page) snapshotLocked(ctx context.Context, opts SnapshotOptions) (string
 	if root == nil && len(matched) == 0 {
 		p.refs = map[string]browser.NodeHandle{}
 	}
-	for _, n := range tree.Nodes {
+	for _, n := range nodes {
 		ref := "e" + strconv.FormatUint(n.Handle.Node, 10)
 		newRefs[ref] = n.Handle
 		if _, exists := p.refs[ref]; !exists {

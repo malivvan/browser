@@ -3422,6 +3422,11 @@ pub(crate) fn element_client_rects(world: &World, id: NodeId) -> Vec<(f64, f64, 
         return Vec::new();
     };
     let base = &mut parsed.document.base;
+    // A stale node id must not drive a style resolve: the resolve walks the
+    // layout tree, and a removed subtree id has no entry left to walk into.
+    if base.get_node(id.node).is_none() {
+        return Vec::new();
+    }
     base.resolve_if_needed(world.runtime.animation_seconds());
     let Some(node) = base.get_node(id.node) else {
         return Vec::new();

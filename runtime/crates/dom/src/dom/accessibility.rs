@@ -46,6 +46,7 @@ pub fn build_ax_tree(
         max_nodes,
         id_map,
         label_map,
+        visited: HashSet::new(),
         nodes: Vec::new(),
         truncated: false,
     };
@@ -79,6 +80,8 @@ struct AxBuilder<'a> {
     max_nodes: usize,
     id_map: HashMap<String, BlitzId>,
     label_map: HashMap<String, Vec<BlitzId>>,
+    // Each DOM node yields at most one AX entry.
+    visited: HashSet<BlitzId>,
     nodes: Vec<(NodeId, AxNode)>,
     truncated: bool,
 }
@@ -134,6 +137,15 @@ impl AxBuilder<'_> {
         out: &mut Vec<String>,
     ) {
         if is_pruned(self.base(), node) {
+            return;
+        }
+        // https://drafts.csswg.org/css-scoping-1/#flat-tree
+        // A detached node is no longer part of the document, and one node is
+        // described once: the flat tree can reach a node through two parents
+        // (an open shadow host and its slot), and an unlinked node keeps an id
+        // some stale handle may still name.
+        let detached = is_detached(self.base(), node);
+        if detached || !self.visited.insert(node) {
             return;
         }
         let Some(kind) = self.kind(node) else {
@@ -936,6 +948,28 @@ fn aria_tristate(base: &BaseDocument, node: BlitzId, name: &str) -> Option<Strin
 fn flat_children(base: &BaseDocument, node: BlitzId) -> Vec<BlitzId> {
     base.get_node(node)
         .map_or_else(Vec::new, |tree| tree.flat_children().to_vec())
+}
+
+// https://drafts.csswg.org/css-scoping-1/#flat-tree
+// A node is attached while its flat ancestors reach a Document: an unlinked
+// subtree, or a chain into a node the arena no longer holds, is detached.
+fn is_detached(base: &BaseDocument, node: BlitzId) -> bool {
+    let mut cursor = Some(node);
+    let mut steps = 0usize;
+    while let Some(current) = cursor {
+        let Some(tree) = base.get_node(current) else {
+            return true;
+        };
+        if matches!(tree.data, NodeData::Document(_)) {
+            return false;
+        }
+        cursor = tree.flat_parent();
+        steps += 1;
+        if steps > MAX_AX_NODES {
+            return true;
+        }
+    }
+    true
 }
 
 // https://www.w3.org/TR/html-aam-1.0/#html-element-role-mappings
@@ -1952,6 +1986,60 @@ mod tests {
         assert_eq!(
             button[0].name.as_deref(),
             Some("pw \u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}")
+        );
+    }
+
+    #[test]
+    fn a_slotted_node_appears_once_in_the_ax_tree() {
+        let mut parsed = document("<div id='host'><span>light</span></div>");
+        let host = element(&parsed, "div");
+        {
+            let mut mutator = parsed.document.base.mutate();
+            let shadow = mutator.attach_shadow_root(host, false);
+            let slot = mutator.create_element(
+                markup5ever::QualName::new(
+                    None,
+                    markup5ever::ns!(html),
+                    markup5ever::LocalName::from("slot"),
+                ),
+                Vec::new(),
+            );
+            mutator.append_children(shadow, &[slot]);
+        }
+        parsed.document.base.resolve(0.0);
+        let nodes = ax_nodes(&mut parsed);
+        let light = nodes
+            .iter()
+            .filter(|node| node.name.as_deref() == Some("light"))
+            .count();
+        assert_eq!(light, 1, "the slotted text must be described exactly once");
+    }
+
+    #[test]
+    fn a_detached_subtree_is_not_in_the_ax_tree() {
+        let mut parsed = document("<main><p>keep</p></main><aside>gone</aside>");
+        let aside = element(&parsed, "aside");
+        parsed.document.base.mutate().remove_node(aside);
+        parsed.document.base.resolve(0.0);
+        let nodes = ax_nodes(&mut parsed);
+        let texts: Vec<&str> = nodes
+            .iter()
+            .filter(|node| node.role == "StaticText")
+            .filter_map(|node| node.name.as_deref())
+            .collect();
+        assert!(texts.contains(&"keep"), "{texts:?}");
+        assert!(!texts.contains(&"gone"), "{texts:?}");
+        // A stale handle can still name the unlinked node: the walk must not
+        // describe a subtree that is no longer part of the document.
+        let stale = super::NodeId {
+            document: parsed.id,
+            node: aside,
+        };
+        let built = build_ax_tree(&mut parsed, stale, None, None, &AxTreeOptions::default());
+        assert!(
+            built.nodes.is_empty(),
+            "detached node produced {} entries",
+            built.nodes.len()
         );
     }
 
